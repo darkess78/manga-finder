@@ -1,0 +1,24 @@
+[project]
+name = "manga-finder"
+version = "0.1.0"
+description = "Scan manga sites from a CSV and report chapter availability"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "beautifulsoup4>=4.12.0",
+  "lxml>=5.2.0",
+]
+
+[project.scripts]
+manga-finder = "manga_finder.main:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "."}
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["manga_finder*"]

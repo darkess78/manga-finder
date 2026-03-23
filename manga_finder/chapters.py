@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class ChapterCoverageAnalysis:
+    total_numeric_count: int
+    integer_count: int
+    decimal_count: int
+    implied_integer_count: int
+    min_chapter: int
+    max_chapter: int
+    span: int
+    coverage_ratio: float
+    starts_late: bool
+    split_chapter_heavy: bool
+
+
+def normalize_chapter_number(value: float) -> float | int:
+    if float(value).is_integer():
+        return int(value)
+    return value
+
+
+def clean_chapter_numbers(chapters: list[float]) -> list[float]:
+    cleaned = sorted({float(c) for c in chapters if c is not None and float(c) > 0})
+    return cleaned
+
+
+def analyze_chapter_coverage(chapters: list[float]) -> ChapterCoverageAnalysis:
+    cleaned = clean_chapter_numbers(chapters)
+    integer_chapters = sorted({int(c) for c in cleaned if float(c).is_integer() and float(c) > 0})
+    implied_integer_chapters = sorted({int(c) for c in cleaned if float(c) >= 1})
+    decimal_count = max(len(cleaned) - len(integer_chapters), 0)
+
+    if not implied_integer_chapters:
+        return ChapterCoverageAnalysis(
+            total_numeric_count=len(cleaned),
+            integer_count=0,
+            decimal_count=decimal_count,
+            implied_integer_count=0,
+            min_chapter=0,
+            max_chapter=0,
+            span=0,
+            coverage_ratio=0.0,
+            starts_late=False,
+            split_chapter_heavy=False,
+        )
+
+    min_chapter = implied_integer_chapters[0]
+    max_chapter = implied_integer_chapters[-1]
+    span = max_chapter - min_chapter + 1
+    coverage_ratio = len(integer_chapters) / span if span > 0 else 0.0
+    starts_late = min_chapter > 3 and max_chapter >= 20 and (min_chapter / max(max_chapter, 1)) >= 0.15
+    split_chapter_heavy = (
+        decimal_count >= 3
+        and len(implied_integer_chapters) >= 5
+        and len(integer_chapters) <= max(2, len(implied_integer_chapters) // 4)
+    )
+    return ChapterCoverageAnalysis(
+        total_numeric_count=len(cleaned),
+        integer_count=len(integer_chapters),
+        decimal_count=decimal_count,
+        implied_integer_count=len(implied_integer_chapters),
+        min_chapter=min_chapter,
+        max_chapter=max_chapter,
+        span=span,
+        coverage_ratio=coverage_ratio,
+        starts_late=starts_late,
+        split_chapter_heavy=split_chapter_heavy,
+    )
+
+
+def chapter_coverage_stats(chapters: list[float]) -> tuple[int, int, int, float]:
+    analysis = analyze_chapter_coverage(chapters)
+    return analysis.min_chapter, analysis.max_chapter, analysis.span, analysis.coverage_ratio
+
+
+def find_missing_integer_chapters(chapters: list[float]) -> list[float]:
+    analysis = analyze_chapter_coverage(chapters)
+    if analysis.implied_integer_count < 2:
+        return []
+
+    if analysis.split_chapter_heavy:
+        return []
+
+    if analysis.span >= 25 and analysis.coverage_ratio < 0.6:
+        return []
+
+    implied_present = sorted({int(c) for c in chapters if float(c) >= 1})
+    missing: list[float] = []
+    for current, nxt in zip(implied_present, implied_present[1:]):
+        if nxt - current > 1:
+            missing.extend(range(current + 1, nxt))
+    return [float(x) for x in missing]
