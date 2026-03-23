@@ -21,3 +21,6 @@ Thumbs.db
 mihon_library.csv
 manga_site_scan*.csv
 *.checkpoint.json
+
+# Local notes / logs that should stay out of the public repo
+*worklog*

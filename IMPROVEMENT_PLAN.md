@@ -219,7 +219,7 @@ Future improvements become testable and less anecdotal.
 ### Likely files
 - `benchmark_titles.py`
 - benchmark CSV/test fixtures
-- worklog/docs
+- docs
 
 ---
 
@@ -311,7 +311,6 @@ Expected counts and reported counts become much easier to interpret.
 - `manga_finder/sites/weebdex.py`
 - `README.md`
 - `benchmark_titles.py`
-- `WORKLOG-2026-03-11.md`
 
 ---
 
