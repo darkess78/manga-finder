@@ -288,6 +288,41 @@ def test_publisher_numbering_limit_keeps_observed_outliers_out_of_the_queue(monk
     assert summary["chapters"]["needs_chapter_numbering_review"] == 1
 
 
+def test_archived_route_proof_holds_other_editions_with_the_same_label_for_review(monkeypatch):
+    found_path = "example/chapter 5.cbz"
+    monkeypatch.setattr(archive_matching, "read_archive_paths", lambda *args: ({found_path}, {}, set()))
+    monkeypatch.setattr(archive_matching, "existing_fmd",
+                        lambda *args: (defaultdict(set), set(), set(), [], {}))
+    title = planner.Series("Example", {"example"}, authors={"Author"}, expected={"7", "8", "99"},
+                           chapter_numbering_limit=10)
+    series = {"example": title}
+    recut = planner.Edition("Weeb Central", "recut", "/series/example", "https://recut.example/series/example")
+    complete = planner.Edition("XComic", "complete", "/source/example", "https://complete.example/source/example")
+    title.observe(recut, "7", "/chapters/recut-7")
+    title.observe(recut, "8", "/chapters/recut-8")
+    title.observe(recut, "99", "/chapters/recut-99")
+    title.observe(complete, "7", "complete-7")
+    verified = {"title": "Example", "author": "Author", "module": "recut", "series_link": "/series/example",
+                "number": "7", "chapter_link": "/chapters/recut-7", "archive_path": found_path,
+                "comparison": "Story panels match the archived release."}
+    planner.add_verified_archived_routes(series, {"example": {"example"}}, [{"chapters": [
+        verified,
+        dict(verified, number="8", chapter_link="/chapters/recut-8", archive_path="example/missing.cbz"),
+        dict(verified, number="99", chapter_link="/chapters/recut-99"),
+    ]}])
+    alternates = {}
+    plan, report, summary = planner.construct_plan(series, {"matches": {}}, None, None, [], None, alternates)
+
+    assert {task["source"]: [row[0] for row in task["chapters"]] for task in plan["new_tasks"]} == {
+        "Weeb Central": ["/chapters/recut-8"],
+    }
+    assert summary["chapters"] == {"verified_archived_edition": 1, "needs_archive_edition_review": 1, "paused": 1}
+    assert report[0]["chapters_needing_numbering_review"] == []
+    assert {item["number"] for item in report[0]["verified_archived_routes"]} == {"7", "99"}
+    assert report[0]["alternate_editions_needing_archive_review"] == {"7": [complete.url]}
+    assert alternates == {}
+
+
 def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path):
     root = tmp_path / "archive"
     title = root / "A title"

@@ -3,6 +3,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import PureWindowsPath
 from urllib.parse import parse_qs, urlsplit
 
 from ..chapters import analyze_chapter_coverage
@@ -74,6 +75,7 @@ class Series:
     alias_evidence: list = field(default_factory=list)
     image_samples: dict = field(default_factory=dict)
     chapter_equivalences: list[ChapterEquivalence] = field(default_factory=list)
+    archived_routes: list[dict] = field(default_factory=list)
     chapter_numbering_limit: int | None = None
 
     def observe(self, edition, number, url):
@@ -170,6 +172,27 @@ def add_verified_chapter_equivalences(series, aliases, documents):
                 entry.chapter_equivalences.append(ChapterEquivalence(
                     duplicate, canonical, verified_editions[0], item["comparison"],
                 ))
+
+
+def add_verified_archived_routes(series, aliases, documents):
+    for document in documents:
+        for item in document.get("chapters", ()):
+            identity = exact_identity(item["title"], item.get("author"), series, aliases)
+            number = inventory.chapter_key(item["number"])
+            path = PureWindowsPath(item["archive_path"])
+            if (identity is None or number is None or not item.get("comparison")
+                    or path.drive or path.root or ".." in path.parts or path.suffix.casefold() != ".cbz"):
+                continue
+            module = item["module"]
+            series_link = inventory.normalized_key(module, item["series_link"])
+            chapter_link = inventory.normalized_key(module, item["chapter_link"], chapter=True)
+            if series_link and chapter_link:
+                series[identity].archived_routes.append({
+                    "number": number,
+                    "route": (module, series_link, chapter_link),
+                    "archive_path": path.as_posix(),
+                    "comparison": item["comparison"],
+                })
 
 
 def resolve_chapter_equivalences(entry):
@@ -339,6 +362,8 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                                 inventory.normalized_key(edition.module, chapter, chapter=True))
             for edition, chapters in entry.sources.items() for number, chapter in chapters.items()
         }
+        verified_archived_routes = {(item["number"], item["route"]): item for item in entry.archived_routes
+                                    if item["archive_path"].casefold() in paths}
         equivalents = resolve_chapter_equivalences(entry)
         canonical_editions = {
             number: item.edition for item in equivalents.values() for number in item.canonical
@@ -348,6 +373,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
         }
         unresolved = []
         archive_candidates_without_source = []
+        alternate_editions_needing_review = {}
         numbering_review = []
         cover = [
             {"site": edition.site, "url": edition.url,
@@ -357,6 +383,17 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             for edition in site_order if entry.sources[edition]
         ]
         for number in sorted(entry.expected, key=inventory.chapter_order):
+            choices_for_number = ([canonical_editions[number]] if number in canonical_editions else
+                                  [edition for edition in site_order if number in entry.sources[edition]])
+            unarchived = [edition for edition in choices_for_number
+                          if (number, pending_lookup[edition, number]) not in verified_archived_routes]
+            if len(unarchived) < len(choices_for_number):
+                if unarchived:
+                    alternate_editions_needing_review[number] = [edition.url for edition in unarchived]
+                    reasons["needs_archive_edition_review"] += 1
+                else:
+                    reasons["verified_archived_edition"] += 1
+                continue
             if (entry.chapter_numbering_limit is not None
                     and inventory.chapter_order(number)[0] > entry.chapter_numbering_limit):
                 numbering_review.append(number)
@@ -365,8 +402,6 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             if number in equivalents:
                 reasons["same_chapter_in_verified_edition"] += 1
                 continue
-            choices_for_number = ([canonical_editions[number]] if number in canonical_editions else
-                                  [edition for edition in site_order if number in entry.sources[edition]])
             has_archive_candidate = number in archive_chapters or number in possibly_archived_equivalents
             if not choices_for_number:
                 if has_archive_candidate:
@@ -428,6 +463,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                  "comparison": item.comparison}
                 for number, item in sorted(equivalents.items(), key=lambda pair: inventory.chapter_order(pair[0]))
             ],
+            "verified_archived_routes": list(verified_archived_routes.values()),
             "expected_number_count": len(entry.expected), "observed_coverage": cover,
             "preferred_source_ranges": [
                 {"site": edition.site, "url": edition.url, "chapters": display_ranges(numbers)}
@@ -435,6 +471,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             ],
             "chapters_without_live_coverage": display_ranges(unresolved),
             "archive_candidate_chapters_without_live_coverage": display_ranges(archive_candidates_without_source),
+            "alternate_editions_needing_archive_review": alternate_editions_needing_review,
             "chapters_needing_numbering_review": display_ranges(numbering_review),
             "direct_external_links_for_gaps": {
                 number: sorted(entry.direct_links[number])
@@ -551,6 +588,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     publisher_documents = list(read_evidence(evidence, "verified-publisher-status*.json"))
     apply_publisher_numbering_limits(series, aliases, publisher_documents)
     add_verified_chapter_equivalences(series, aliases, read_evidence(evidence, "verified-chapter-equivalences*.json"))
+    add_verified_archived_routes(series, aliases, read_evidence(evidence, "verified-archived-routes*.json"))
     for samples in read_evidence(evidence, "same-chapter-quality*.json"):
         for sample in samples:
             identity = exact_identity(sample["title"], None, series, aliases)
