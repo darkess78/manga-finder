@@ -63,6 +63,7 @@ class Series:
     sources: defaultdict = field(default_factory=lambda: defaultdict(dict))
     statuses: dict = field(default_factory=dict)
     direct_links: defaultdict = field(default_factory=lambda: defaultdict(set))
+    alias_evidence: list = field(default_factory=list)
     image_samples: dict = field(default_factory=dict)
 
     def observe(self, edition, number, url):
@@ -101,6 +102,31 @@ def backup_series(backup_db, md_status):
                     entry.aliases.add(alias)
                     by_alias[alias].add(identity)
     return series, by_dex, by_alias
+
+
+def add_verified_aliases(series, by_dex, by_alias, groups):
+    for group in groups:
+        primary = inventory.title_key(group["title"])
+        if primary not in series or not group["sources"]:
+            continue
+        entry = series[primary]
+        keys = {inventory.title_key(alias) for alias in group["aliases"]} - {primary, ""}
+        retired = keys & series.keys()
+        for identity in retired:
+            duplicate = series.pop(identity)
+            entry.backup_ids.update(duplicate.backup_ids)
+            entry.expected.update(duplicate.expected)
+            entry.authors.update(duplicate.authors)
+            entry.aliases.update(duplicate.aliases)
+        entry.aliases.update(keys)
+        entry.alias_evidence.append(group)
+        for alias in entry.aliases:
+            identities = by_alias.setdefault(alias, set())
+            identities.difference_update(retired)
+            identities.add(primary)
+        for dex_id, identity in by_dex.items():
+            if identity in retired:
+                by_dex[dex_id] = primary
 
 
 def exact_identity(title, authors, series, by_alias):
@@ -322,6 +348,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                       key=inventory.chapter_order, default=None)
         results.append({
             "title": entry.title, "backup_favorite": bool(entry.backup_ids),
+            "confirmed_aliases": entry.alias_evidence,
             "expected_number_count": len(entry.expected), "observed_coverage": cover,
             "preferred_source_ranges": [
                 {"site": edition.site, "url": edition.url, "chapters": display_ranges(numbers)}
@@ -388,6 +415,8 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
         probe_evidence["cases"].extend(document.get("cases", ()))
         probe_evidence["results"].extend(document.get("results", ()))
     series, dex_ids, aliases = backup_series(backup_db, status_dex)
+    for document in read_evidence(evidence, "verified-series-aliases*.json"):
+        add_verified_aliases(series, dex_ids, aliases, document["groups"])
     add_asura(series, aliases, asura, status_asura)
     for title_key, matches in catalog["matches"].items():
         keys = aliases.get(title_key, ())

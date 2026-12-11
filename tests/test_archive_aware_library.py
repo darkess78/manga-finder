@@ -146,6 +146,25 @@ def test_probe_accepts_english_site_alias_and_repeated_chapter_number():
     assert item.expected == {"12"}
 
 
+def test_verified_aliases_reconcile_two_favorites_under_one_title():
+    item = planner.Series("Official Name", {"officialname"}, expected={"1"}, backup_ids={1})
+    old = planner.Series("Earlier Name", {"earliername", "thirdname"}, expected={"2"}, backup_ids={2})
+    series = {"officialname": item, "earliername": old}
+    aliases = {"officialname": {"officialname"}, "earliername": {"earliername"}, "thirdname": {"earliername"}}
+    dex = {"example-id": "earliername"}
+    group = {"title": "Official Name", "aliases": ["Earlier Name", "Another Display Name"],
+             "sources": ["https://example.test/title"]}
+
+    planner.add_verified_aliases(series, dex, aliases, [group])
+
+    assert list(series) == ["officialname"]
+    assert item.expected == {"1", "2"} and item.backup_ids == {1, 2}
+    assert all(identities == {"officialname"} for identities in aliases.values())
+    assert planner.exact_identity("Third Name", None, series, aliases) == "officialname"
+    assert planner.exact_identity("Another Display Name", None, series, aliases) == "officialname"
+    assert dex["example-id"] == "officialname"
+
+
 def test_publisher_catalog_keeps_access_and_publication_evidence():
     coverage = [{
         "title": "Example",
