@@ -93,6 +93,45 @@ def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candida
     assert [entry["site"] for entry in alternates["example/example -.- ch0001"]] == ["Asura Scans", "MangaDex"]
 
 
+def test_source_hold_prefers_reachable_readers_and_preserves_completed_archives(monkeypatch):
+    blocked = planner.Edition("Asura Scans", planner.ASURA, "/comics/example", "https://asurascans.com/comics/example")
+    dex = planner.Edition("MangaDex", planner.DEX, "/title/123", "https://mangadex.org/title/123")
+    here = planner.Edition("MangaHere", "here", "/manga/example", "https://mangahere.example/manga/example")
+    item = planner.Series("Example", {"example"}, expected={"1", "2", "3", "4"})
+    for number in item.expected:
+        item.observe(blocked, number, f"/asura/{number}")
+    item.observe(dex, "1", "chapter/1")
+    item.observe(dex, "3", "chapter/3")
+    item.observe(here, "1", "chapter/1")
+    item.image_samples["1"] = {"higher_resolution_source": blocked.site}
+    item.direct_links["2"].add("https://creator.example/chapter-2")
+    def chapter_key(number):
+        return (
+            blocked.module,
+            archive_matching.normalized_key(blocked.module, blocked.link),
+            archive_matching.normalized_key(blocked.module, f"/asura/{number}", chapter=True),
+        )
+
+    monkeypatch.setattr(archive_matching, "read_archive_paths", lambda *args: (set(), {}, set()))
+    monkeypatch.setattr(
+        archive_matching, "existing_fmd",
+        lambda *args: (defaultdict(set), {chapter_key("1")}, {chapter_key("3"), chapter_key("4")}, [], {}),
+    )
+    alternates = {}
+    plan, report, summary = planner.construct_plan(
+        {"example": item}, {"matches": {}}, None, None, [], None, alternates,
+        source_holds={blocked.module: {"site": blocked.site, "reason": "HTTP 403"}},
+    )
+    assert [(task["source"], [link for link, _ in task["chapters"]]) for task in plan["new_tasks"]] == [
+        ("MangaDex", ["chapter/1"]),
+    ]
+    assert summary["chapters"] == {"paused": 1, "source_held": 1, "verified_archive": 2}
+    assert report[0]["chapters_with_only_held_sources"] == ["2"]
+    assert report[0]["observed_coverage"][0]["hold_reason"] == "HTTP 403"
+    assert report[0]["direct_external_links_for_gaps"] == {"2": ["https://creator.example/chapter-2"]}
+    assert [entry["site"] for entry in alternates["example/example -.- ch0001"]] == ["MangaDex", "MangaHere"]
+
+
 def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges():
     assert archive_matching.archive_number("Group_Ch.13.2.cbz") == "13.2"
     assert archive_matching.archive_number("chapmanganato.to_Chapter 100_ Luckily You're Safe.cbz") == "100"

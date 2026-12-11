@@ -84,6 +84,8 @@ def add_parser(subparsers):
     plan.add_argument("--output", type=Path, required=True)
     plan.add_argument("--historical-root", type=PureWindowsPath, action="append", default=[])
     plan.add_argument("--other-archive-root", type=Path)
+    plan.add_argument("--source-holds", type=Path,
+                      help="JSON mapping of unavailable FMD2 module IDs to their hold reasons")
     plan.add_argument("--recheck-dormant", action="store_true",
                       help="Recheck stopped or failed FMD2 chapters against archives and live sources")
 
@@ -166,8 +168,10 @@ def run(args):
             for row in coverage:
                 row["source"] = next((site["site"] for site in row["observed_coverage"]), "")
         previous = [row for path in args.exclude for row in read_json(path)]
-        priorities = {exact_title_key(row["title"]): row["counts"].get("no_live_source", 0)
-                      for row in coverage}
+        priorities = {
+            exact_title_key(row["title"]): sum(row["counts"].get(reason, 0) for reason in ("no_live_source", "source_held"))
+            for row in coverage
+        }
         cases = probe_selection.select(matches, coverage, args.per_site, args.per_title, previous, priorities)
         args.output.write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
     elif action == "prepare-probes":
@@ -181,6 +185,7 @@ def run(args):
             args.backup_index, args.archive_index, args.fmd2_snapshot, args.evidence,
             args.output, args.historical_root, args.other_archive_root,
             include_dormant=not args.recheck_dormant,
+            source_holds=read_json(args.source_holds) if args.source_holds else None,
         )
         print(json.dumps(result, ensure_ascii=True, indent=2))
     elif action == "queue":

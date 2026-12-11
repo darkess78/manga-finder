@@ -427,7 +427,8 @@ def canonical_label(label):
 
 
 def construct_plan(series, catalog, archive_db, snapshot, historical_roots, other_archive_root,
-                   alternates=None, include_dormant=True, number_corrections=None):
+                   alternates=None, include_dormant=True, number_corrections=None, source_holds=None):
+    source_holds = source_holds or {}
     paths, by_title, uncertain = inventory.read_archive_paths(
         archive_db, snapshot, other_archive_root, number_corrections,
     )
@@ -470,6 +471,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             part for number, item in equivalents.items() if number in archive_chapters for part in item.canonical
         }
         unresolved = []
+        held_only = []
         archive_candidates_without_source = []
         alternate_editions_needing_review = {}
         observed_editions_under_review = {}
@@ -478,9 +480,11 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             {"site": edition.site, "url": edition.url,
              "count": len(entry.sources[edition]), "furthest": max(entry.sources[edition], key=inventory.chapter_order),
              "chapter_ranges": display_ranges(entry.sources[edition]),
-             "largest_gap": analyze_chapter_coverage([float(n) for n in entry.sources[edition]]).largest_gap}
+             "largest_gap": analyze_chapter_coverage([float(n) for n in entry.sources[edition]]).largest_gap,
+             **({"hold_reason": source_holds[edition.module]["reason"]} if edition.module in source_holds else {})}
             for edition in site_order if entry.sources[edition]
         ]
+        live_sites = {row["site"] for row in cover if "hold_reason" not in row}
         for number in sorted(entry.expected, key=inventory.chapter_order):
             choices_for_number = ([canonical_editions[number]] if number in canonical_editions else
                                   [edition for edition in site_order if number in entry.sources[edition]])
@@ -515,13 +519,20 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                     reasons["needs_archive_edition_review"] += 1
                     continue
             has_archive_candidate = number in archive_chapters or number in possibly_archived_equivalents
+            has_verified_archive = any(pending_lookup[e, number] in confirmed for e in choices_for_number)
+            has_catalog_route = bool(choices_for_number)
+            choices_for_number = [edition for edition in choices_for_number if edition.module not in source_holds]
             if not choices_for_number:
-                if has_archive_candidate:
+                if has_verified_archive:
+                    reasons["verified_archive"] += 1
+                elif has_archive_candidate:
                     archive_candidates_without_source.append(number)
                     reasons["archive_candidate_without_live_source"] += 1
                 else:
                     unresolved.append(number)
-                    reasons["no_live_source"] += 1
+                    if has_catalog_route:
+                        held_only.append(number)
+                    reasons["source_held" if has_catalog_route else "no_live_source"] += 1
                 continue
             sampled_site = entry.image_samples.get(number, {}).get("higher_resolution_source")
             edition = next((row for row in choices_for_number if row.site == sampled_site),
@@ -536,7 +547,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                      "chapter": entry.sources[option][number], "site": option.site}
                     for option in [edition, *(option for option in choices_for_number if option != edition)]
                 ]
-            if any(pending_lookup[e, number] in confirmed for e in choices_for_number):
+            if has_verified_archive:
                 reasons["verified_archive"] += 1
             elif any(pending_lookup[e, number] in pending for e in choices_for_number):
                 reasons["already_in_fmd_queue"] += 1
@@ -553,12 +564,12 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             new_tasks.append(dict(module=edition.module, link=edition.link, title=entry.title,
                                   folder=folder, chapters=chapters, source=edition.site))
         candidates = []
-        if unresolved or not cover:
-            by_site = {item["site"] for item in cover}
+        if unresolved or not live_sites:
             mapped = {}
             for key in alias_keys | {identity}:
                 for candidate in catalog["matches"].get(key, []):
-                    if candidate["site"] not in by_site and candidate["author_match"] is not False:
+                    if (candidate["site"] not in live_sites and candidate.get("module") not in source_holds
+                            and candidate["author_match"] is not False):
                         mapped[candidate["url"]] = candidate
             candidates = list(mapped.values())
         public_labels = {
@@ -582,6 +593,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 for edition, numbers in picks.items()
             ],
             "chapters_without_live_coverage": display_ranges(unresolved),
+            "chapters_with_only_held_sources": display_ranges(held_only),
             "archive_candidate_chapters_without_live_coverage": display_ranges(archive_candidates_without_source),
             "alternate_editions_needing_archive_review": alternate_editions_needing_review,
             "observed_editions_under_review": observed_editions_under_review,
@@ -616,8 +628,12 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
     }
     return plan, results, {
         "titles": len(results),
-        "titles_with_live_coverage": sum(bool(row["observed_coverage"]) for row in results),
-        "titles_with_multiple_live_sources": sum(len(row["observed_coverage"]) > 1 for row in results),
+        "titles_with_live_coverage": sum(
+            any("hold_reason" not in site for site in row["observed_coverage"]) for row in results
+        ),
+        "titles_with_multiple_live_sources": sum(
+            sum("hold_reason" not in site for site in row["observed_coverage"]) > 1 for row in results
+        ),
         "titles_with_additional_catalog_leads": sum(bool(row["catalog_sites_to_check"]) for row in results),
         "titles_with_direct_external_links_for_gaps": sum(
             bool(row["direct_external_links_for_gaps"]) for row in results
@@ -670,7 +686,7 @@ def add_verified_publisher_status(report, series, aliases, documents):
 
 
 def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_roots,
-                 other_archive_root=None, include_dormant=True):
+                 other_archive_root=None, include_dormant=True, source_holds=None):
     status_dex = {}
     status_asura = {}
     for document in read_evidence(evidence, "site-status*.json"):
@@ -717,6 +733,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     plan, report, summary = construct_plan(
         series, catalog, archive_db, snapshot, historical_roots, other_archive_root, alternates, include_dormant,
         number_corrections=read_archive_number_corrections(read_evidence(evidence, "verified-archive-number-corrections*.json")),
+        source_holds=source_holds,
     )
     if not include_dormant:
         plan["recheck_dormant"] = True

@@ -41,6 +41,11 @@ and `--other-archive-root` to check a secondary local library. Use
 preserves the original rows in its backup and moves eligible chapters into
 the new paused queue.
 
+Pass `--source-holds source-holds.json` to use the queue manager's current
+source holds. The file maps FMD2 module IDs to objects with a `reason` field.
+Plans keep those sources' catalog observations and exclude their download
+routes while the hold is in effect.
+
 `discover` provides title matches from FMD2's local or published catalogs.
 `discover-xcomic` reads `needs_followup` from a download audit and creates a
 probe list for English editions of the titles with the most held or failed chapters.
