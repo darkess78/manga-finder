@@ -2,7 +2,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from ..chapters import analyze_chapter_coverage
@@ -22,25 +22,23 @@ PREFERENCE = {
 EPISODE = re.compile(r"(?:^|[^a-z])(?:episode|ep|chapter|ch)[ ._#-]*(\d+(?:[.,]\d+)?)\b", re.I)
 
 
-def valid_number(value):
-    try:
-        number = Decimal(str(value))
-        if number.is_finite() and 0 <= number < 1_000_000:
-            return format(number.normalize(), "f")
-    except (InvalidOperation, ValueError):
-        pass
-    return None
-
-
 def observed_number(module, chapter_link, chapter_title):
     if module == WEBTOON:
-        params = parse_qs(urlsplit(chapter_link).query)
+        params = parse_qs(urlsplit(chapter_link or "").query)
         if params.get("episode_no"):
-            return valid_number(params["episode_no"][0])
-    matches = list(EPISODE.finditer(chapter_title))
+            return inventory.chapter_key(params["episode_no"][0])
+    matches = list(EPISODE.finditer(chapter_title or ""))
     if len(matches) == 1:
-        return valid_number(matches[0][1].replace(",", "."))
-    return valid_number(chapter_title)
+        return inventory.chapter_key(matches[0][1])
+    return inventory.chapter_key(chapter_title)
+
+
+def backup_chapter_number(module, link, name, value):
+    numeric = inventory.number_key(value)
+    label = observed_number(module, link, name)
+    if label and (numeric is None or Decimal(label) == Decimal(numeric)):
+        return label
+    return numeric
 
 
 @dataclass(frozen=True)
@@ -83,8 +81,9 @@ def backup_series(backup_db, md_status):
             entry.backup_ids.add(row["id"])
             if row["author"]:
                 entry.authors.add(row["author"])
-            for value, in db.execute("SELECT number FROM chapters WHERE series_id=?", (row["id"],)):
-                number = inventory.number_key(value)
+            module = inventory.MODULES.get(row["source"])
+            for link, name, value in db.execute("SELECT url,name,number FROM chapters WHERE series_id=?", (row["id"],)):
+                number = backup_chapter_number(module, link, name, value)
                 if number is not None:
                     entry.expected.add(number)
             if row["source"] == "MangaDex":
@@ -133,7 +132,7 @@ def add_asura(series, by_alias, asura, statuses):
             "latest_upload_timestamp": status.get("site_latest_chapter_date"),
         }
         for row in item["chapters"]:
-            number = valid_number(row["number"])
+            number = inventory.chapter_key(row["number"])
             if number is not None:
                 entry.expected.add(number)
             if row["premium"] is False and row["pages"] and number is not None:
@@ -163,7 +162,7 @@ def add_mangadex(series, by_dex, by_alias, feeds, statuses):
             row["id"],
         ))
         for row in chapters:
-            number = valid_number(row["number"])
+            number = inventory.chapter_key(row["number"])
             if number is not None:
                 entry.expected.add(number)
             if (row["language"] == "en" and row["pages"] and not row["external_url"]
@@ -199,7 +198,7 @@ def add_observations(series, by_alias, probes):
 
 def display_ranges(numbers):
     ints = sorted(int(x) for x in numbers if "." not in x)
-    decimals = sorted((x for x in numbers if "." in x), key=Decimal)
+    decimals = sorted((x for x in numbers if "." in x), key=inventory.chapter_order)
     runs = []
     for i in ints:
         if runs and i == runs[-1][1] + 1:
@@ -218,7 +217,8 @@ def canonical_label(label):
     }.get(value)
 
 
-def construct_plan(series, catalog, archive_db, snapshot, historical_roots, other_archive_root):
+def construct_plan(series, catalog, archive_db, snapshot, historical_roots, other_archive_root,
+                   alternates=None):
     paths, by_title, uncertain = inventory.read_archive_paths(archive_db, snapshot, other_archive_root)
     aliases, pending, confirmed, corrections, recorded = inventory.existing_fmd(paths, snapshot, historical_roots)
     results = []
@@ -226,6 +226,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
     filenames = {}
     totals = Counter()
     choices = Counter()
+    folder_counts = Counter(inventory.safe_folder(item.title).casefold() for item in series.values())
     for identity, entry in sorted(series.items(), key=lambda pair: pair[1].title.casefold()):
         folder = inventory.safe_folder(entry.title)
         site_order = sorted(entry.sources, key=lambda edition: (
@@ -246,12 +247,12 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
         unresolved = []
         cover = [
             {"site": edition.site, "url": edition.url,
-             "count": len(entry.sources[edition]), "furthest": max(entry.sources[edition], key=Decimal),
+             "count": len(entry.sources[edition]), "furthest": max(entry.sources[edition], key=inventory.chapter_order),
              "chapter_ranges": display_ranges(entry.sources[edition]),
              "largest_gap": analyze_chapter_coverage([float(n) for n in entry.sources[edition]]).largest_gap}
             for edition in site_order if entry.sources[edition]
         ]
-        for number in sorted(entry.expected, key=Decimal):
+        for number in sorted(entry.expected, key=inventory.chapter_order):
             choices_for_number = [edition for edition in site_order if number in entry.sources[edition]]
             if not choices_for_number:
                 unresolved.append(number)
@@ -261,6 +262,15 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             edition = next((row for row in choices_for_number if row.site == sampled_site),
                            choices_for_number[0])
             picks[edition].append(number)
+            whole, _, decimal = number.partition(".")
+            suffix = whole.zfill(4) + (("." + decimal) if decimal else "")
+            filename = f"{folder} -.- Ch{suffix}"
+            if alternates is not None and folder and folder_counts[folder.casefold()] == 1 and len(choices_for_number) > 1:
+                alternates[f"{folder}/{filename}".casefold()] = [
+                    {"module": option.module, "link": option.link,
+                     "chapter": entry.sources[option][number], "site": option.site}
+                    for option in [edition, *(option for option in choices_for_number if option != edition)]
+                ]
             if any(pending_lookup[e, number] in confirmed for e in choices_for_number):
                 reasons["verified_archive"] += 1
             elif any(pending_lookup[e, number] in pending for e in choices_for_number):
@@ -271,9 +281,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 reasons["needs_title_review"] += 1
             else:
                 filenames[folder.casefold()] = identity
-                whole, _, decimal = number.partition(".")
-                suffix = whole.zfill(4) + (("." + decimal) if decimal else "")
-                staged[edition].append([entry.sources[edition][number], f"{folder} -.- Ch{suffix}"])
+                staged[edition].append([entry.sources[edition][number], filename])
                 choices[edition.site] += 1
                 reasons["paused"] += 1
         for edition, chapters in staged.items():
@@ -292,7 +300,8 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             label for evidence in entry.statuses.values()
             if (label := canonical_label(evidence.get("label")))
         }
-        highest = max((number for chapters in entry.sources.values() for number in chapters), key=Decimal, default=None)
+        highest = max((number for chapters in entry.sources.values() for number in chapters),
+                      key=inventory.chapter_order, default=None)
         results.append({
             "title": entry.title, "backup_favorite": bool(entry.backup_ids),
             "expected_number_count": len(entry.expected), "observed_coverage": cover,
@@ -309,8 +318,9 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             "catalog_sites_to_check": candidates, "source_labels": list(entry.statuses.values()),
             "source_labels_conflict": len(public_labels) > 1,
             "observed_number_above_declared_final_chapter": bool(highest and any(
-                (number := valid_number(evidence.get("declared_final_chapter"))) is not None
-                and Decimal(highest) > Decimal(number) for evidence in entry.statuses.values()
+                (number := inventory.chapter_key(evidence.get("declared_final_chapter"))) is not None
+                and inventory.chapter_order(highest) > inventory.chapter_order(number)
+                for evidence in entry.statuses.values()
             )),
             "publication_status": "Not confirmed by a publisher or creator",
             "counts": dict(reasons),
@@ -376,11 +386,12 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     for samples in read_evidence(evidence, "same-chapter-quality*.json"):
         for sample in samples:
             identity = exact_identity(sample["title"], None, series, aliases)
-            number = valid_number(sample["number"])
+            number = inventory.chapter_key(sample["number"])
             if identity is not None and number is not None:
                 series[identity].image_samples[number] = sample
+    alternates = {}
     plan, report, summary = construct_plan(
-        series, catalog, archive_db, snapshot, historical_roots, other_archive_root
+        series, catalog, archive_db, snapshot, historical_roots, other_archive_root, alternates
     )
     summary["indexed_mangadex_feeds"] = len(feeds)
     summary["indexed_asura_series"] = len(asura["series"])
@@ -389,6 +400,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     for name, document in (
         ("paused-fmd2-queue.json", plan), ("source-coverage.json", report),
         ("source-coverage-summary.json", summary),
+        ("source-alternates.json", alternates),
     ):
         (output / name).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary

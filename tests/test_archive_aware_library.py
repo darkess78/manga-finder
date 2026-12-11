@@ -25,8 +25,9 @@ def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candida
     item.statuses[dex.url] = {"site": dex.site, "label": "Ongoing"}
     item.direct_links["3"].add("https://example.test/manga/chapter-3")
     lead = {"site": "MangaFire", "url": "https://example.test/catalog/example", "author_match": True}
+    alternates = {}
     plan, report, summary = planner.construct_plan(
-        {"example": item}, {"matches": {"example": [lead]}}, None, None, [], None,
+        {"example": item}, {"matches": {"example": [lead]}}, None, None, [], None, alternates,
     )
     assert [t["source"] for t in plan["new_tasks"]] == ["Asura Scans", "MangaDex", "MangaHere"]
     assert [[link for link, _ in t["chapters"]] for t in plan["new_tasks"]] == [
@@ -36,6 +37,7 @@ def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candida
     assert report[0]["source_labels_conflict"]
     assert report[0]["chapters_without_live_coverage"] == ["3"]
     assert report[0]["direct_external_links_for_gaps"]["3"] and report[0]["catalog_sites_to_check"] == [lead]
+    assert [entry["site"] for entry in alternates["example/example -.- ch0001"]] == ["Asura Scans", "MangaDex"]
 
 
 def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges():
@@ -46,6 +48,32 @@ def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges(
     assert archive_matching.safe_existing_path(
         r"N:\Series", "Series -.- Ch0001", [PureWindowsPath("N:/")],
     ) == "series/series -.- ch0001.cbz"
+
+
+def test_numbered_parts_do_not_share_an_archive_or_live_source(monkeypatch):
+    monkeypatch.setattr(
+        archive_matching, "read_archive_paths",
+        lambda *args: (set(), {"example": {archive_matching.archive_number("Chapter 65.1.cbz")}}, set()),
+    )
+    monkeypatch.setattr(
+        archive_matching, "existing_fmd",
+        lambda *args: (defaultdict(set), set(), set(), [], {}),
+    )
+    names = ("Chapter 65.1", "Chapter 65.2", "Chapter 65.10")
+    item = planner.Series("Example", {"example"})
+    source = planner.Edition("MangaDex", planner.DEX, "/title/123", "https://mangadex.org/title/123")
+    for name, value in zip(names, (65.099998474, 65.2, 65.099998474)):
+        item.expected.add(planner.backup_chapter_number(source.module, "/chapter", name, value))
+        item.observe(source, planner.observed_number(source.module, "/chapter", name), name)
+    plan, report, summary = planner.construct_plan(
+        {"example": item}, {"matches": {}}, None, None, [], None,
+    )
+    assert archive_matching.archive_number("Chapter 65.10.cbz") == "65.10"
+    assert report[0]["observed_coverage"][0]["furthest"] == "65.10"
+    assert summary["chapters"] == {"possible_archive_match": 1, "paused": 2}
+    assert plan["new_tasks"][0]["chapters"] == [
+        ["Chapter 65.2", "Example -.- Ch0065.2"], ["Chapter 65.10", "Example -.- Ch0065.10"],
+    ]
 
 
 def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path):

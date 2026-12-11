@@ -22,6 +22,7 @@ MODULES = {
 }
 GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 CHAPTER = re.compile(r"(?:^|[^a-z])ch(?:apter)?[ ._-]*(\d+(?:[.,]\d+)?)\b", re.I)
+CHAPTER_NUMBER = re.compile(r"([0-9]{1,20})(?:[.,]([0-9]{1,20}))?")
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -47,10 +48,28 @@ def safe_existing_path(saveto, name, historical_roots):
     return None
 
 
+def chapter_key(value):
+    match = CHAPTER_NUMBER.fullmatch(str(value).strip())
+    if not match:
+        return None
+    whole, part = match.groups()
+    whole = int(whole)
+    if whole >= 1_000_000:
+        return None
+    if part and int(part):
+        return f"{whole}.{part}"
+    return str(whole)
+
+
+def chapter_order(number):
+    whole, _, part = number.partition(".")
+    return int(whole), int(part or 0), len(part), part
+
+
 def number_key(number):
     if number is None or not 0 <= number < 1_000_000:
         return None
-    return format(Decimal(f"{number:.7g}").normalize(), "f")
+    return chapter_key(format(Decimal(f"{number:.7g}"), "f"))
 
 
 def archive_number(filename):
@@ -59,7 +78,7 @@ def archive_number(filename):
     if len(values) == 1:
         tail = stem[values[0].end():]
         if not re.match(r"^[.\d]|^\s*(?:-|–|to)\s*\d", tail):
-            return format(Decimal(values[0][1].replace(",", ".")).normalize(), "f")
+            return chapter_key(values[0][1])
     return None
 
 
