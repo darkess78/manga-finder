@@ -46,6 +46,18 @@ def backup_chapter_number(module, link, name, value):
     return numeric
 
 
+def saved_reader_link(link):
+    if not link or any(character.isspace() for character in link):
+        return None
+    try:
+        url = urlsplit(link)
+    except ValueError:
+        return None
+    if url.scheme == "https" and url.hostname and url.username is None and url.password is None and url.path:
+        return link
+    return None
+
+
 @dataclass(frozen=True)
 class Edition:
     site: str
@@ -72,6 +84,7 @@ class Series:
     sources: defaultdict = field(default_factory=lambda: defaultdict(dict))
     statuses: dict = field(default_factory=dict)
     direct_links: defaultdict = field(default_factory=lambda: defaultdict(set))
+    saved_reader_links: defaultdict = field(default_factory=lambda: defaultdict(set))
     alias_evidence: list = field(default_factory=list)
     image_samples: dict = field(default_factory=dict)
     chapter_equivalences: list[ChapterEquivalence] = field(default_factory=list)
@@ -104,6 +117,8 @@ def backup_series(backup_db, md_status):
                 number = backup_chapter_number(module, link, name, value)
                 if number is not None:
                     entry.expected.add(number)
+                    if reader := saved_reader_link(link):
+                        entry.saved_reader_links[number].add(reader)
             if row["source"] == "MangaDex":
                 ids = inventory.GUID.findall(row["url"])
                 if ids:
@@ -131,6 +146,8 @@ def add_verified_aliases(series, by_dex, by_alias, groups):
             entry.expected.update(duplicate.expected)
             entry.authors.update(duplicate.authors)
             entry.aliases.update(duplicate.aliases)
+            for number, links in duplicate.saved_reader_links.items():
+                entry.saved_reader_links[number].update(links)
         entry.aliases.update(keys)
         entry.alias_evidence.append(group)
         for alias in entry.aliases:
@@ -520,6 +537,10 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             "direct_external_links_for_gaps": {
                 number: sorted(entry.direct_links[number])
                 for number in unresolved if number in entry.direct_links
+            },
+            "saved_reader_links_to_verify": {
+                number: sorted(entry.saved_reader_links[number])
+                for number in (*unresolved, *archive_candidates_without_source) if number in entry.saved_reader_links
             },
             "same_chapter_image_samples": list(entry.image_samples.values()),
             "catalog_sites_to_check": candidates,

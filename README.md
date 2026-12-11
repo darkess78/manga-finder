@@ -51,9 +51,11 @@ Pass that list to `prepare-probes` and retain the captured observations for `pla
 `select-probes`, `prepare-probes`, and `capture-probes` allow a separate FMD2
 profile to verify which chapters those adapters can list. `source-coverage.json`
 records the furthest observed chapter, the actual ranges, chapter gaps, direct links
-where available, and alternate sites whose listings still need checking. Site labels
-like completed or hiatus are reported independently of chapter coverage. The optional
-`quality` command compares public image samples and requires the `quality` extra.
+where available, and alternate sites whose listings still need checking. Saved reader
+URLs for gaps retain their original spelling and require verification before queuing.
+Site labels like completed or hiatus are reported independently of chapter coverage.
+The optional `quality` command compares public image samples and requires the
+`quality` extra.
 
 `library queue` verifies an update on database copies by default. To apply it,
 close FMD2, point `--userdata` at its data directory, and pass `--apply`.

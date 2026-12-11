@@ -105,6 +105,32 @@ def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges(
     ) == "series/series -.- ch0001.cbz"
 
 
+def test_saved_reader_urls_surface_verbatim_without_entering_the_queue(tmp_path, monkeypatch):
+    reader = "https://reader.example/manga/example/chapter-66.4"
+    index = tmp_path / "backup.sqlite"
+    with closing(sqlite3.connect(index)) as db, db:
+        db.execute("CREATE TABLE series (id, title, custom_title, author, source, url, favorite)")
+        db.executemany("INSERT INTO series VALUES (?, ?, '', '', 'Legacy Reader', '/example', 1)",
+                       [(1, "Old Name"), (2, "New Name")])
+        db.execute("CREATE TABLE chapters (series_id, url, name, number)")
+        db.executemany("INSERT INTO chapters VALUES (1, ?, ?, ?)", [
+            (reader, "Chapter 66.4", 66.4000015258789),
+            ("/chapter-67", "Chapter 67", 67),
+            ("https://user@reader.example/chapter-68", "Chapter 68", 68),
+        ])
+    series, ids, aliases = planner.backup_series(index, {})
+    planner.add_verified_aliases(series, ids, aliases, [{
+        "title": "New Name", "aliases": ["Old Name"], "sources": ["https://reader.example/manga/example"],
+    }])
+    monkeypatch.setattr(archive_matching, "read_archive_paths", lambda *args: (set(), {}, set()))
+    monkeypatch.setattr(archive_matching, "existing_fmd",
+                        lambda *args: (defaultdict(set), set(), set(), [], {}))
+    plan, report, _ = planner.construct_plan(series, {"matches": {}}, None, None, [], None)
+    assert report[0]["saved_reader_links_to_verify"] == {"66.4": [reader]}
+    assert report[0]["chapters_without_live_coverage"] == ["67–68", "66.4"]
+    assert plan["new_tasks"] == []
+
+
 def test_numbered_parts_do_not_share_an_archive_or_live_source(monkeypatch):
     monkeypatch.setattr(
         archive_matching, "read_archive_paths",
