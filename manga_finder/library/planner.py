@@ -220,6 +220,8 @@ def add_observations(series, by_alias, probes):
         author = result["author"]
         author = case.get("verified_author_aliases", {}).get(inventory.title_key(author), author)
         wanted = case["wanted_key"]
+        if wanted not in series and len(identities := by_alias.get(wanted, ())) == 1:
+            wanted = next(iter(identities))
         names = [title, *re.split(r"[,;]", result.get("alternate_titles", ""))]
         if module == XCOMIC and inventory.title_key(title) == inventory.title_key(case.get("title", "")):
             names.extend(case.get("catalog_aliases", ()))
@@ -398,6 +400,26 @@ def read_evidence(directory, pattern):
         yield json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def add_verified_publisher_status(report, series, aliases, documents):
+    by_title = defaultdict(dict)
+    for document in documents:
+        for item in document["editions"]:
+            identity = exact_identity(item["library_title"], item.get("author"), series, aliases)
+            url = urlsplit(item["url"])
+            if identity is not None and url.scheme == "https" and url.hostname:
+                note = {key: value for key, value in item.items() if key != "library_title"}
+                by_title[series[identity].title][item["url"]] = note
+
+    for row in report:
+        evidence = list(by_title.get(row["title"], {}).values())
+        if evidence:
+            row.setdefault("publisher_evidence", []).extend(evidence)
+            statements = list(dict.fromkeys(item["publication_status"] for item in evidence
+                                            if item.get("publication_status")))
+            if statements:
+                row["publication_status"] = " ".join(statements)
+
+
 def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_roots,
                  other_archive_root=None, include_dormant=True):
     status_dex = {}
@@ -463,6 +485,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
                     row["publication_status"] = "Manga UP! marks the linked English edition completed"
                 elif official["next_update"]:
                     row["publication_status"] = f"Manga UP! lists an English release. {official['next_update']}"
+    add_verified_publisher_status(report, series, aliases, read_evidence(evidence, "verified-publisher-status*.json"))
     summary["indexed_mangadex_feeds"] = len(feeds)
     summary["indexed_asura_series"] = len(asura["series"])
     summary["recorded_fmd2_probes"] = len(probe_evidence["results"])

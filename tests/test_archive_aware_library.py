@@ -162,6 +162,12 @@ def test_verified_aliases_reconcile_two_favorites_under_one_title():
     assert all(identities == {"officialname"} for identities in aliases.values())
     assert planner.exact_identity("Third Name", None, series, aliases) == "officialname"
     assert planner.exact_identity("Another Display Name", None, series, aliases) == "officialname"
+    case = {"module": planner.XCOMIC, "link": "/source/old", "site": "XComic",
+            "url": "https://example.org/source/old", "wanted_key": "earliername"}
+    observation = {"module": planner.XCOMIC, "link": "/source/old", "title": "Earlier Name [EN]",
+                   "author": "", "result": "0", "chapters": [["chapter-id", "Chapter 32"]]}
+    planner.add_observations(series, aliases, {"cases": [case], "results": [observation]})
+    assert {number for chapters in series["officialname"].sources.values() for number in chapters} == {"32"}
     assert dex["example-id"] == "officialname"
 
 
@@ -200,6 +206,23 @@ def test_publisher_catalog_keeps_access_and_publication_evidence():
     assert [checked["linked_chapters"][key]["catalog_access"] for key in ("51", "53", "54")] == [
         "free", "member_or_locked", "scheduled",
     ]
+
+
+def test_verified_publisher_status_uses_canonical_title_and_preserves_source_labels():
+    series = {"sametitle": planner.Series("Same Title", authors={"Real Author"})}
+    aliases = {"oldtitle": {"sametitle"}}
+    report = [{"title": "Same Title", "source_labels": [{"label": "hiatus"}],
+               "publication_status": "Unknown", "publisher_evidence": [{"url": "https://manga.example/series"}]}]
+    verified = {"library_title": "Old Title", "author": "Real Author", "url": "https://publisher.example/finale",
+                "publication_status": "The original manga ended at chapter 200.3.", "final_chapter": "200.3"}
+    planner.add_verified_publisher_status(report, series, aliases, [{"editions": [
+        verified, dict(verified, author="Different Author", url="https://publisher.example/different"),
+        dict(verified, url="file:///untrusted"),
+    ]}])
+    assert report[0]["publication_status"] == verified["publication_status"]
+    assert report[0]["source_labels"] == [{"label": "hiatus"}]
+    assert [item["url"] for item in report[0]["publisher_evidence"]] == ["https://manga.example/series", verified["url"]]
+    assert report[0]["publisher_evidence"][-1]["final_chapter"] == "200.3"
 
 
 def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path):
