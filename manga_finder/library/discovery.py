@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 
-from ..matching import exact_title_key as key, verified_title_keys
+from ..matching import author_key, exact_title_key as key, verified_title_keys
 MODULES = {
     "d07c9c2425764da8ba056505f57cf40c": ("MangaDex", "https://mangadex.org"),
     "7103ae6839ea46ec80cdfc2c4b37c803": ("Asura Scans", "https://asurascans.com"),
@@ -109,8 +109,8 @@ def discover(input_path, output_path, app, catalogs, extractor=None):
                     if len(matches) != 1:
                         continue
                     code = next(iter(matches))
-                    author = key(authors) if authors and "\ufffd" not in authors else ""
-                    expected = {key(name) for name in wanted[code]["authors"] if name}
+                    author = author_key(authors) if authors and "\ufffd" not in authors else ""
+                    expected = {author_key(name) for name in wanted[code]["authors"]} - {""}
                     candidates.setdefault(code, {})[module_id, link] = {
                         "site": site, "module": module_id, "link": link,
                         "url": urljoin(base + "/", link), "title": clean_title or name,

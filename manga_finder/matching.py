@@ -95,6 +95,11 @@ def exact_title_key(text: str) -> str:
     return "".join(character for character in normalized if character.isalnum())
 
 
+def author_key(text: str) -> str:
+    key = exact_title_key(text)
+    return "" if key in {"unknown", "updating", "na", "none", "notavailable"} else key
+
+
 def verified_title_keys(text: str) -> set[str]:
     """Exact spellings and aliases maintained in the project's title table."""
     key = exact_title_key(text)

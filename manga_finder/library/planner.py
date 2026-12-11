@@ -6,7 +6,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from ..chapters import analyze_chapter_coverage
-from ..matching import verified_title_keys
+from ..matching import author_key, verified_title_keys
 from . import archive_matching as inventory
 
 
@@ -133,9 +133,9 @@ def exact_identity(title, authors, series, by_alias):
     matches = set().union(*(by_alias.get(alias, set()) for alias in verified_title_keys(title)))
     if len(matches) == 1:
         identity = next(iter(matches))
-        expected = {inventory.title_key(value) for value in series[identity].authors}
-        candidate = inventory.title_key(authors) if isinstance(authors, str) else ""
-        if candidate and expected and not any(x in candidate or candidate in x for x in expected if x):
+        expected = {author_key(value) for value in series[identity].authors} - {""}
+        candidate = author_key(authors) if isinstance(authors, str) else ""
+        if candidate and expected and not any(x in candidate or candidate in x for x in expected):
             return None
         return identity
     return None

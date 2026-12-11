@@ -165,6 +165,17 @@ def test_verified_aliases_reconcile_two_favorites_under_one_title():
     assert dex["example-id"] == "officialname"
 
 
+def test_title_identity_ignores_placeholder_authors_and_retains_real_author_checks():
+    item = planner.Series("Example", {"example"}, authors={"Updating", "Unknown"})
+    series = {"example": item}
+    aliases = {"example": {"example"}}
+
+    assert planner.exact_identity("Example", "Sample Author", series, aliases) == "example"
+    item.authors.add("Different Author")
+    assert planner.exact_identity("Example", "Sample Author", series, aliases) is None
+    assert planner.exact_identity("Example", "Updating", series, aliases) == "example"
+
+
 def test_publisher_catalog_keeps_access_and_publication_evidence():
     coverage = [{
         "title": "Example",
