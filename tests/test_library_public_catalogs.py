@@ -47,6 +47,27 @@ def test_weeb_central_uses_the_series_chapter_fragment():
     assert result["latest_displayed_chapters"][0]["number"] == "12"
 
 
+def test_weeb_central_reports_season_local_numbers_for_review():
+    url = "https://weebcentral.com/series/GOSU/Gosu"
+    fragment = "https://weebcentral.com/series/GOSU/full-chapter-list"
+    client = StubClient({
+        fragment: """
+            <a href="/chapters/SEASON2">S2 - Chapter 1</a>
+            <a href="/chapters/SEASON1">S1 - Chapter 1</a>
+        """,
+    })
+    result = probe_catalog(client, candidate("Weeb Central", url))
+
+    assert result["chapter_link_count"] == 2
+    assert result["latest_displayed_chapters"] == []
+    assert result["numbering_needs_review"] == [
+        {"route": "https://weebcentral.com/chapters/SEASON2", "label": "S2 - Chapter 1",
+         "season": 2, "chapter": "1"},
+        {"route": "https://weebcentral.com/chapters/SEASON1", "label": "S1 - Chapter 1",
+         "season": 1, "chapter": "1"},
+    ]
+
+
 def test_mangak_uses_catalog_id_and_chapter_labels_from_the_public_api():
     url = "https://mangak.io/example-series"
     endpoint = "https://api.mangak.io/titles/series-1/chapters"

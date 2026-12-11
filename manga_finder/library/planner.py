@@ -25,6 +25,15 @@ PREFERENCE = {
 EPISODE = re.compile(
     r"(?:^|[^a-z])(?:episode|ep|chapter|ch)[ ._#-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I
 )
+SEASON_CHAPTER = re.compile(
+    r"^\s*\(?\s*(?:season\s*|s)(\d+)[\s.):_-]+"
+    r"(?:episode|ep|chapter|ch)[ ._#:-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I
+)
+
+
+def season_chapter(label):
+    match = SEASON_CHAPTER.match(label or "")
+    return (int(match[1]), inventory.chapter_key(match[2])) if match else None
 
 
 def observed_number(module, chapter_link, chapter_title):
@@ -32,6 +41,9 @@ def observed_number(module, chapter_link, chapter_title):
         params = parse_qs(urlsplit(chapter_link or "").query)
         if params.get("episode_no"):
             return inventory.chapter_key(params["episode_no"][0])
+    if season_chapter(chapter_title):
+        # A season can restart at chapter 1. The verified route mapping takes precedence.
+        return None
     matches = {inventory.chapter_key(match[1]) for match in EPISODE.finditer(chapter_title or "")}
     if len(matches) == 1:
         return next(iter(matches))

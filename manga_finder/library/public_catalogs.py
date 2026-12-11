@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 from .archive_matching import chapter_order
 from .catalogs import CatalogClient, save
-from .planner import observed_number
+from .planner import observed_number, season_chapter
 
 
 HOSTS = {
@@ -78,8 +78,13 @@ def probe_catalog(client, case):
                 if (number := observed_number("", route, label))]
     latest = [{"number": number, "route": route, "label": label}
               for _, number, route, label in sorted(numbered, reverse=True)[:8]]
+    numbering_needs_review = [
+        {"route": route, "label": label, "season": numbering[0], "chapter": numbering[1]}
+        for route, label in links.items() if (numbering := season_chapter(label))
+    ]
     return {**result, "catalog_url": source_url, "chapter_link_count": len(links),
             "latest_displayed_chapters": latest,
+            "numbering_needs_review": numbering_needs_review,
             "reader_links": [{"route": route, "label": label} for route, label in links.items()],
             "outcome": "catalog_links_found" if links else "no_exact_reader_links"}
 

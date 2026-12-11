@@ -268,6 +268,31 @@ def test_verified_story_numbers_keep_webtoon_afterwords_separate():
     assert list(entry.sources.values()) == [{"51.5": afterword, "52": next_story}]
 
 
+def test_season_local_numbers_require_verified_archive_numbering():
+    module = "abbde9b6468f45939e5603416d73ac47"
+    case = {"module": module, "link": "/series/GOSU/Gosu", "site": "Weeb Central",
+            "url": "https://weebcentral.com/series/GOSU/Gosu", "wanted_key": "gosu"}
+    early = "/chapters/SEASON1START"
+    late = "/chapters/SEASON2START"
+    unverified = "/chapters/SEASON2NEXT"
+    observed = {"module": module, "link": case["link"], "title": "Gosu", "author": "", "result": "0",
+                "chapters": [[late, "S2 - Chapter 1"], [early, "S1 - Chapter 1"],
+                             [unverified, "Season 2: Chapter 2"]]}
+    entry = planner.Series("Gosu", {"gosu"})
+    series = {"gosu": entry}
+    aliases = {"gosu": {"gosu"}}
+    response = {"cases": [case], "results": [observed]}
+
+    planner.add_observations(series, aliases, response)
+    assert not entry.sources
+    assert not entry.expected
+
+    observed["verified_chapter_numbers"] = {early: "1", late: "87"}
+    planner.add_observations(series, aliases, response)
+    assert list(entry.sources.values()) == [{"1": early, "87": late}]
+    assert entry.expected == {"1", "87"}
+
+
 def test_verified_aliases_reconcile_two_favorites_under_one_title():
     item = planner.Series("Official Name", {"officialname"}, expected={"1"}, backup_ids={1})
     old = planner.Series("Earlier Name", {"earliername", "thirdname"}, expected={"2"}, backup_ids={2})
