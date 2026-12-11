@@ -53,6 +53,7 @@ Pass `--coverage source-coverage.json` to include titles with missing chapter so
 When catalog rows provide counts and chapter numbers, discovery prioritizes broad
 coverage and recent chapters for native verification.
 Pass that list to `prepare-probes` and retain the captured observations for `plan`.
+`manga-finder library check-public-catalogs cases.json public-catalogs.json` reads exact MangaHere, MangaK, and Weeb Central chapter routes from the selected cases. The output records the displayed chapter numbers and reader URLs for media verification.
 `select-probes`, `prepare-probes`, and `capture-probes` allow a separate FMD2
 profile to verify which chapters those adapters can list. `source-coverage.json`
 records the furthest observed chapter, the actual ranges, chapter gaps, direct links

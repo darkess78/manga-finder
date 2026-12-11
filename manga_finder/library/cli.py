@@ -64,6 +64,10 @@ def add_parser(subparsers):
     select.add_argument("--per-title", type=int, default=3)
     select.add_argument("--exclude", type=Path, action="append", default=[])
 
+    public = actions.add_parser("check-public-catalogs", help="Read exact public chapter lists without starting FMD2")
+    public.add_argument("cases", type=Path)
+    public.add_argument("output", type=Path)
+
     probe = actions.add_parser("prepare-probes", help="Prepare an isolated FMD2 profile for read-only checks")
     probe.add_argument("cases", type=Path)
     probe.add_argument("profile", type=Path)
@@ -174,6 +178,11 @@ def run(args):
         }
         cases = probe_selection.select(matches, coverage, args.per_site, args.per_title, previous, priorities)
         args.output.write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
+    elif action == "check-public-catalogs":
+        from .public_catalogs import check_catalogs
+
+        count = check_catalogs(read_json(args.cases), args.output)
+        print(f"Checked {count} source catalog candidates.")
     elif action == "prepare-probes":
         fmd2_probe.stage(args.cases, args.fmd2, args.profile)
     elif action == "capture-probes":

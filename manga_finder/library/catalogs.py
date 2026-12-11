@@ -13,14 +13,15 @@ HEADERS = {"User-Agent": "Personal manga library coverage check", "Accept": "app
 
 
 class CatalogClient:
-    def __init__(self, spacing):
+    def __init__(self, spacing, *, headers=None):
         self.spacing = spacing
+        self.headers = {**HEADERS, **(headers or {})}
         self.last_call = 0
 
     def get(self, url, params=None, *, html=False):
         if params:
             url += "?" + urlencode(params, doseq=True)
-        headers = {**HEADERS, "Accept": "text/html"} if html else HEADERS
+        headers = {**self.headers, "Accept": "text/html"} if html else self.headers
         for attempt in range(3):
             time.sleep(max(0, self.last_call + self.spacing - time.monotonic()))
             self.last_call = time.monotonic()
