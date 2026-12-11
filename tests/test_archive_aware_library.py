@@ -389,6 +389,46 @@ def test_archived_route_proof_holds_other_editions_with_the_same_label_for_revie
     assert alternates == {}
 
 
+def test_archived_route_requires_all_proven_archive_parts(monkeypatch, tmp_path):
+    monkeypatch.setattr(archive_matching, "existing_fmd",
+                        lambda *args: (defaultdict(set), set(), set(), [], {}))
+    archive = tmp_path / "collection"
+    folder = archive / "Original release"
+    folder.mkdir(parents=True)
+    files = [folder / f"Chapter 74.{index}.cbz" for index in (1, 2)]
+    for file in files:
+        file.write_bytes(b"archived artwork")
+    series = {"example": planner.Series("Example", {"example"}, expected={"74.5"})}
+    edition = planner.Edition("Weeb Central", "weeb", "/series/example", "https://weeb.example/series/example")
+    series["example"].observe(edition, "74.5", "/chapters/combined")
+    parts = [{"path": file.relative_to(archive).as_posix(), "size": file.stat().st_size,
+              "modified_ns": file.stat().st_mtime_ns} for file in files]
+    proof = {"title": "Example", "module": edition.module, "series_link": edition.link,
+             "number": "74.5", "chapter_link": "/chapters/combined", "archive_parts": parts,
+             "comparison": "The reader combines two archived story extras."}
+    planner.add_verified_archived_routes(series, {"example": {"example"}}, [{"chapters": [proof]}])
+    catalog = {"matches": {}}
+    database = tmp_path / "catalog.sqlite"
+    inventory.catalog_archives(archive, database)
+    plan, report, _ = planner.construct_plan(series, catalog, database, tmp_path, [], None)
+    assert plan["new_tasks"] == []
+    assert report[0]["verified_archived_routes"][0]["archive_parts"] == parts
+
+    files[1].write_bytes(b"a different edition of the same file")
+    database = tmp_path / "changed.sqlite"
+    inventory.catalog_archives(archive, database)
+    plan, report, _ = planner.construct_plan(series, catalog, database, tmp_path, [], None)
+    assert report[0]["verified_archived_routes"] == []
+    assert plan["new_tasks"][0]["chapters"][0][0] == "/chapters/combined"
+
+    files[1].unlink()
+    database = tmp_path / "incomplete.sqlite"
+    inventory.catalog_archives(archive, database)
+    plan, report, _ = planner.construct_plan(series, catalog, database, tmp_path, [], None)
+    assert report[0]["verified_archived_routes"] == []
+    assert plan["new_tasks"][0]["chapters"][0][0] == "/chapters/combined"
+
+
 def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path):
     root = tmp_path / "archive"
     title = root / "A title"

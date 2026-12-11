@@ -155,6 +155,17 @@ def read_archive_paths(nas_db, snapshot, other_archive_root=None, number_correct
     return paths, by_title, uncertain
 
 
+def archive_part_versions(nas_db, paths):
+    if not paths:
+        return {}
+    with read_db(nas_db) as nas:
+        return {
+            path: (row[0], row[1])
+            for path in paths
+            if (row := nas.execute("SELECT size,modified_ns FROM archives WHERE path=?", (path,)).fetchone())
+        }
+
+
 def existing_fmd(paths, snapshot, historical_roots, include_dormant=True):
     aliases = defaultdict(set)
     pending = set()

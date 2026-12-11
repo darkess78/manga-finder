@@ -192,14 +192,42 @@ def add_verified_chapter_equivalences(series, aliases, documents):
                 ))
 
 
+def archived_route_files(item):
+    parts = item.get("archive_parts")
+    if parts is None:
+        path = PureWindowsPath(item["archive_path"])
+        if not (path.drive or path.root or ".." in path.parts) and path.suffix.casefold() == ".cbz":
+            return {"archive_path": path.as_posix()}
+        return {}
+    if not isinstance(parts, list):
+        return {}
+    verified = []
+    for part in parts:
+        if not isinstance(part, dict) or not isinstance(part.get("path"), str):
+            return {}
+        path = PureWindowsPath(part["path"])
+        if (path.drive or path.root or ".." in path.parts or path.suffix.casefold() != ".cbz"
+                or type(part.get("size")) is not int or part["size"] <= 0
+                or type(part.get("modified_ns")) is not int):
+            return {}
+        verified.append({"path": path.as_posix(), "size": part["size"], "modified_ns": part["modified_ns"]})
+    return {"archive_parts": verified} if verified else {}
+
+
+def archive_route_present(item, paths, part_versions):
+    if "archive_parts" not in item:
+        return item["archive_path"].casefold() in paths
+    return all(part_versions.get(part["path"]) == (part["size"], part["modified_ns"])
+               for part in item["archive_parts"])
+
+
 def add_verified_archived_routes(series, aliases, documents):
     for document in documents:
         for item in document.get("chapters", ()):
             identity = exact_identity(item["title"], item.get("author"), series, aliases)
             number = inventory.chapter_key(item["number"])
-            path = PureWindowsPath(item["archive_path"])
-            if (identity is None or number is None or not item.get("comparison")
-                    or path.drive or path.root or ".." in path.parts or path.suffix.casefold() != ".cbz"):
+            files = archived_route_files(item)
+            if identity is None or number is None or not item.get("comparison") or not files:
                 continue
             module = item["module"]
             series_link = inventory.normalized_key(module, item["series_link"])
@@ -208,7 +236,7 @@ def add_verified_archived_routes(series, aliases, documents):
                 series[identity].archived_routes.append({
                     "number": number,
                     "route": (module, series_link, chapter_link),
-                    "archive_path": path.as_posix(),
+                    **files,
                     "comparison": item["comparison"],
                 })
 
@@ -403,6 +431,9 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
     paths, by_title, uncertain = inventory.read_archive_paths(
         archive_db, snapshot, other_archive_root, number_corrections,
     )
+    cited_archive_parts = {part["path"] for entry in series.values() for item in entry.archived_routes
+                           for part in item.get("archive_parts", ())}
+    part_versions = inventory.archive_part_versions(archive_db, cited_archive_parts)
     aliases, pending, confirmed, corrections, recorded = inventory.existing_fmd(
         paths, snapshot, historical_roots, include_dormant,
     )
@@ -430,7 +461,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             for edition, chapters in entry.sources.items() for number, chapter in chapters.items()
         }
         verified_archived_routes = {(item["number"], item["route"]): item for item in entry.archived_routes
-                                    if item["archive_path"].casefold() in paths}
+                                    if archive_route_present(item, paths, part_versions)}
         equivalents = resolve_chapter_equivalences(entry)
         canonical_editions = {
             number: item.edition for item in equivalents.values() for number in item.canonical
