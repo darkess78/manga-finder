@@ -48,6 +48,13 @@ def add_parser(subparsers):
     candidates.add_argument("--cache", type=Path, required=True)
     candidates.add_argument("--extractor", type=Path, help="7-Zip executable to fetch missing FMD2 catalogs")
 
+    xcomic_search = actions.add_parser("discover-xcomic", help="Find English XComic editions for held or failed chapters")
+    xcomic_search.add_argument("progress", type=Path)
+    xcomic_search.add_argument("output", type=Path)
+    xcomic_search.add_argument("--limit", type=int, default=30, help="Maximum titles to search")
+    xcomic_search.add_argument("--per-title", type=int, default=4, help="Maximum editions to probe per title")
+    xcomic_search.add_argument("--exclude", type=Path, action="append", default=[])
+
     select = actions.add_parser("select-probes", help="Choose additional exact-title FMD2 checks")
     select.add_argument("catalog_matches", type=Path)
     select.add_argument("coverage", type=Path)
@@ -145,6 +152,11 @@ def run(args):
         wanted = args.cache / "wanted-titles.json"
         discovery_input(args.backup_index, wanted)
         discovery.discover(wanted, args.output, args.fmd2, args.cache, args.extractor)
+    elif action == "discover-xcomic":
+        from . import xcomic
+
+        previous = [case for path in args.exclude for case in read_json(path)]
+        xcomic.discover(read_json(args.progress), args.output, args.limit, args.per_title, previous)
     elif action == "select-probes":
         matches = read_json(args.catalog_matches)["matches"]
         coverage = read_json(args.coverage)

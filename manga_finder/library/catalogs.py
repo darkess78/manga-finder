@@ -17,15 +17,16 @@ class CatalogClient:
         self.spacing = spacing
         self.last_call = 0
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, *, html=False):
         if params:
             url += "?" + urlencode(params, doseq=True)
+        headers = {**HEADERS, "Accept": "text/html"} if html else HEADERS
         for attempt in range(3):
             time.sleep(max(0, self.last_call + self.spacing - time.monotonic()))
             self.last_call = time.monotonic()
             try:
-                with urlopen(Request(url, headers=HEADERS), timeout=18) as response:
-                    return json.load(response)
+                with urlopen(Request(url, headers=headers), timeout=18) as response:
+                    return response.read() if html else json.load(response)
             except HTTPError as error:
                 if error.code not in {429, 500, 502, 503, 504} or attempt == 2:
                     raise

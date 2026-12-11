@@ -194,6 +194,8 @@ def add_observations(series, by_alias, probes):
         author = case.get("verified_author_aliases", {}).get(inventory.title_key(author), author)
         wanted = case["wanted_key"]
         names = [title, *re.split(r"[,;]", result.get("alternate_titles", ""))]
+        if module == XCOMIC and inventory.title_key(title) == inventory.title_key(case.get("title", "")):
+            names.extend(case.get("catalog_aliases", ()))
         reported = {identity for name in names
                     if (identity := exact_identity(name.strip(), author, series, by_alias)) is not None}
         if reported != {wanted} or wanted not in series:
