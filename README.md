@@ -56,6 +56,8 @@ URLs for gaps retain their original spelling and require verification before que
 Site labels like completed or hiatus are reported independently of chapter coverage.
 When creator credits vary, a verified alias can match an exact Asura catalog page
 using an independent title reference.
+Verified chapter numbers can map WEBTOON reader IDs to printed story numbers,
+keeping separately listed afterwords in the right order.
 The optional `quality` command compares public image samples and requires the
 `quality` extra.
 

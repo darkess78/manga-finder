@@ -213,6 +213,22 @@ def test_probe_accepts_english_site_alias_and_repeated_chapter_number():
     assert item.expected == {"12"}
 
 
+def test_verified_story_numbers_keep_webtoon_afterwords_separate():
+    series_link = "/en/fantasy/example/list?title_no=7"
+    afterword = "/en/fantasy/example/afterword/viewer?title_no=7&episode_no=53"
+    next_story = "/en/fantasy/example/season-two/viewer?title_no=7&episode_no=54"
+    case = {"module": planner.WEBTOON, "link": series_link, "site": "WEBTOON",
+            "url": "https://www.webtoons.com" + series_link, "wanted_key": "example"}
+    observed = {"module": planner.WEBTOON, "link": series_link, "title": "Example", "author": "", "result": "0",
+                "chapters": [[afterword, "Season 1 Afterword"], [next_story, "(S2) Ep. 52 - New Beginning"]],
+                "verified_chapter_numbers": {afterword: "51.5", next_story: "52"}}
+    entry = planner.Series("Example", {"example"})
+    planner.add_observations({"example": entry}, {"example": {"example"}},
+                             {"cases": [case], "results": [observed]})
+    assert entry.expected == {"51.5", "52"}
+    assert list(entry.sources.values()) == [{"51.5": afterword, "52": next_story}]
+
+
 def test_verified_aliases_reconcile_two_favorites_under_one_title():
     item = planner.Series("Official Name", {"officialname"}, expected={"1"}, backup_ids={1})
     old = planner.Series("Earlier Name", {"earliername", "thirdname"}, expected={"2"}, backup_ids={2})

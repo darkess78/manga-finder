@@ -368,8 +368,10 @@ def add_observations(series, by_alias, probes):
         edition = Edition(case["site"], module, case["link"], case["url"])
         native_status = result.get("site_status")
         entry.statuses[edition.url] = {"site": edition.site, "label": FMD2_STATUS.get(str(native_status), native_status)}
+        # Some publishers use episode IDs that also count notices and afterwords.
+        numbering = result.get("verified_chapter_numbers", {})
         for chapter, title in result["chapters"]:
-            number = observed_number(module, chapter, title)
+            number = inventory.chapter_key(numbering.get(chapter)) or observed_number(module, chapter, title)
             if number is not None:
                 entry.expected.add(number)
                 entry.observe(edition, number, chapter)
