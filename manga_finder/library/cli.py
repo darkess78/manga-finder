@@ -76,6 +76,8 @@ def add_parser(subparsers):
     plan.add_argument("--output", type=Path, required=True)
     plan.add_argument("--historical-root", type=PureWindowsPath, action="append", default=[])
     plan.add_argument("--other-archive-root", type=Path)
+    plan.add_argument("--recheck-dormant", action="store_true",
+                      help="Recheck stopped or failed FMD2 chapters against archives and live sources")
 
     queue = actions.add_parser("queue", help="Verify or apply a plan to closed FMD2 databases")
     queue.add_argument("plan", type=Path)
@@ -164,6 +166,7 @@ def run(args):
         result = planner.plan_library(
             args.backup_index, args.archive_index, args.fmd2_snapshot, args.evidence,
             args.output, args.historical_root, args.other_archive_root,
+            include_dormant=not args.recheck_dormant,
         )
         print(json.dumps(result, ensure_ascii=True, indent=2))
     elif action == "queue":

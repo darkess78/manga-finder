@@ -6,12 +6,64 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
+from .archive_matching import normalized_key
+
 
 FILES = ("downloads.db", "downloadedchapters.db", "favorites.db")
 
 
 def lines(values):
     return "\r\n".join(values) + ("\r\n" if values else "")
+
+
+def download_route(module, series, chapter):
+    return module, normalized_key(module, series), normalized_key(module, chapter, chapter=True)
+
+
+def release_dormant_routes(db, requested, protected=()):
+    """Free exact routes for replacement in the caller's queue transaction."""
+    blocked = set()
+    candidates = []
+    rows = db.execute("SELECT * FROM downloads")
+    rows.row_factory = sqlite3.Row
+    for row in rows:
+        links = row["chapterslinks"].splitlines()
+        titles = row["chaptersnames"].splitlines()
+        flags = row["chaptersstatus"].splitlines()
+        flags.extend(["P"] * (len(links) - len(flags)))
+        routes = [download_route(row["moduleid"], row["link"], link) for link in links]
+        matches = requested.intersection(routes)
+        if not matches:
+            continue
+        if (row["taskstatus"] not in (0, 6, 7) or row["id"] in protected
+                or len(links) != len(titles) or len(links) != len(flags)):
+            blocked.update(matches)
+            continue
+        blocked.update(route for route, flag in zip(routes, flags) if route in matches and flag == "D")
+        candidates.append((row, links, titles, flags, routes))
+    released = set()
+    for row, links, titles, flags, routes in candidates:
+        keep = [i for i, route in enumerate(routes) if route not in requested or route in blocked]
+        if len(keep) == len(routes):
+            continue
+        db.execute("""CREATE TABLE IF NOT EXISTS dormant_download_backups (
+                       task INTEGER PRIMARY KEY, original_row TEXT NOT NULL)""")
+        db.execute("INSERT OR IGNORE INTO dormant_download_backups VALUES (?, ?)",
+                   (row["id"], json.dumps(dict(row), ensure_ascii=False)))
+        released.update(requested.intersection(routes) - blocked)
+        if not keep:
+            db.execute("DELETE FROM downloads WHERE id=?", (row["id"],))
+            continue
+        retained_flags = [flags[i] for i in keep]
+        complete = all(flag == "D" for flag in retained_flags)
+        finished = len(keep) if complete else 0
+        db.execute("""UPDATE downloads SET taskstatus=?, status=?, chapterptr=?, numberofpages=0,
+                      currentpage=0, progress='', pagelinks='', pagecontainerlinks='', filenames='',
+                      chapterslinks=?, chaptersnames=?, chaptersstatus=? WHERE id=?""",
+                   (4 if complete else 0, f"[{finished}/{len(keep)}] {'Finished' if complete else 'Stopped'}",
+                    finished, lines([links[i] for i in keep]), lines([titles[i] for i in keep]),
+                    lines(retained_flags), row["id"]))
+    return released
 
 
 def merge_lines(current, verified):
@@ -45,15 +97,20 @@ def apply_archived_flags(db, corrections):
     return changed, marked
 
 
-def add_paused_tasks(db, tasks, download_root):
+def add_paused_tasks(db, tasks, download_root, *, recheck_dormant=False):
     next_order = db.execute('SELECT COALESCE(max("order"), -1) + 1 FROM downloads').fetchone()[0]
     date = datetime.now().isoformat(sep=" ", timespec="milliseconds")
+    released = set()
+    if recheck_dormant:
+        routes = {download_route(task["module"], task["link"], chapter)
+                  for task in tasks for chapter, filename in task["chapters"]
+                  if not (download_root / task["folder"] / (filename + ".cbz")).exists()}
+        released = release_dormant_routes(db, routes)
     occupied = set()
     for module, link, chapter_links in db.execute(
         "SELECT moduleid,link,chapterslinks FROM downloads WHERE taskstatus<>4"
     ):
-        occupied.update((module, link.strip("/").casefold(), chapter.casefold())
-                        for chapter in chapter_links.splitlines())
+        occupied.update(download_route(module, link, chapter) for chapter in chapter_links.splitlines())
     total = 0
     inserted = 0
     queued = []
@@ -69,10 +126,11 @@ def add_paused_tasks(db, tasks, download_root):
         for chapter, filename in task["chapters"]:
             if not is_component(PureWindowsPath(filename)):
                 raise RuntimeError("Invalid chapter filename in the paused queue plan")
-            key = (task["module"], task["link"].strip("/").casefold(), chapter.casefold())
+            key = download_route(task["module"], task["link"], chapter)
             if key in occupied or (dest / (filename + ".cbz")).exists():
                 continue
             occupied.add(key)
+            released.discard(key)
             episodes.append(chapter)
             names.append(filename)
         if not episodes:
@@ -89,6 +147,8 @@ def add_paused_tasks(db, tasks, download_root):
         total += len(episodes)
         next_order += 1
         queued.append({"module": task["module"], "link": task["link"], "chapters": episodes})
+    if released:
+        raise RuntimeError("A dormant chapter would be removed without its replacement")
     return inserted, total, queued
 
 
@@ -136,9 +196,13 @@ def prepare_copy(original, stage, plan, download_root):
         if db.execute("SELECT 1 FROM downloads WHERE taskstatus IN (1,2,3,5) LIMIT 1").fetchone():
             raise RuntimeError("There are FMD2 tasks waiting, preparing, downloading or packing")
         changes, marked = apply_archived_flags(db, plan["existing_tasks"])
-        inserted, chapters, staged_links = add_paused_tasks(db, plan["new_tasks"], download_root)
+        recheck = plan.get("recheck_dormant", False)
+        inserted, chapters, staged_links = add_paused_tasks(
+            db, plan["new_tasks"], download_root, recheck_dormant=recheck,
+        )
         after = db.execute("SELECT count(*) FROM downloads").fetchone()[0]
-        assert after == prior + inserted
+        if not recheck:
+            assert after == prior + inserted
     # FMD2 also records a chapter in these lists when its normal UI queues it.
     # Archive proof stays in the comparison plan rather than being inferred from these lists.
     known = plan["known_archives"] + staged_links

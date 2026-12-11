@@ -230,9 +230,11 @@ def canonical_label(label):
 
 
 def construct_plan(series, catalog, archive_db, snapshot, historical_roots, other_archive_root,
-                   alternates=None):
+                   alternates=None, include_dormant=True):
     paths, by_title, uncertain = inventory.read_archive_paths(archive_db, snapshot, other_archive_root)
-    aliases, pending, confirmed, corrections, recorded = inventory.existing_fmd(paths, snapshot, historical_roots)
+    aliases, pending, confirmed, corrections, recorded = inventory.existing_fmd(
+        paths, snapshot, historical_roots, include_dormant,
+    )
     results = []
     new_tasks = []
     filenames = {}
@@ -365,7 +367,7 @@ def read_evidence(directory, pattern):
 
 
 def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_roots,
-                 other_archive_root=None):
+                 other_archive_root=None, include_dormant=True):
     status_dex = {}
     status_asura = {}
     for document in read_evidence(evidence, "site-status*.json"):
@@ -403,8 +405,10 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
                 series[identity].image_samples[number] = sample
     alternates = {}
     plan, report, summary = construct_plan(
-        series, catalog, archive_db, snapshot, historical_roots, other_archive_root, alternates
+        series, catalog, archive_db, snapshot, historical_roots, other_archive_root, alternates, include_dormant,
     )
+    if not include_dormant:
+        plan["recheck_dormant"] = True
     publisher_by_title = defaultdict(list)
     for document in read_evidence(evidence, "manga-up-publisher*.json"):
         for publisher in document["manga_up"].values():

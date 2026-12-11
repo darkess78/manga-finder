@@ -151,7 +151,7 @@ def read_archive_paths(nas_db, snapshot, other_archive_root=None):
     return paths, by_title, uncertain
 
 
-def existing_fmd(paths, snapshot, historical_roots):
+def existing_fmd(paths, snapshot, historical_roots, include_dormant=True):
     aliases = defaultdict(set)
     pending = set()
     claims = defaultdict(set)
@@ -172,6 +172,8 @@ def existing_fmd(paths, snapshot, historical_roots):
             flags = row["chaptersstatus"].splitlines()
             if len(names) != len(links):
                 continue
+            status = row["taskstatus"]
+            queued = status != 4 and (include_dormant or status not in (0, 6, 7))
             for index, (link, name) in enumerate(zip(links, names)):
                 chapter = normalized_key(module, link, chapter=True)
                 if not chapter:
@@ -182,9 +184,9 @@ def existing_fmd(paths, snapshot, historical_roots):
                 if is_done and path in paths:
                     claims[path].add(key)
                     claim_links[path].add((module, row["link"], link))
-                if row["taskstatus"] != 4:
+                if queued:
                     pending.add(key)
-            if row["taskstatus"] in (0, 7):
+            if status in (0, 7):
                 queue.append(dict(row))
     confirmed = {next(iter(claim)) for claim in claims.values() if len(claim) == 1}
     corrections = []

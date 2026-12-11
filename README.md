@@ -36,7 +36,10 @@ python -m manga_finder library plan --backup-index evidence/library.sqlite --arc
 The FMD2 snapshot contains read-only copies of `favorites.db`, `downloads.db`, and,
 optionally, a `streampc-files.json` array of relative archive paths. Supply
 `--historical-root` for every old FMD2 download root used by the archive inventory
-and `--other-archive-root` to check a secondary local library.
+and `--other-archive-root` to check a secondary local library. Use
+`--recheck-dormant` to reassess stopped or failed chapters. The queue command
+preserves the original rows in its backup and moves eligible chapters into
+the new paused queue.
 
 `discover` provides title matches from FMD2's local or published catalogs.
 `select-probes`, `prepare-probes`, and `capture-probes` allow a separate FMD2

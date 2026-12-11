@@ -1,11 +1,57 @@
 import json
+import sqlite3
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import date
 from pathlib import PureWindowsPath
 from zipfile import ZipFile
 
-from manga_finder.library import archive_matching, archive_metadata, inventory, planner, status
+from manga_finder.library import archive_matching, archive_metadata, fmd2_queue, inventory, planner, status
+
+
+def test_recheck_dormant_queue_keeps_active_routes_and_verified_archives(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "favorites.db")) as db, db:
+        db.execute("CREATE TABLE favorites (moduleid, link, title)")
+    with closing(sqlite3.connect(tmp_path / "downloads.db")) as db, db:
+        db.execute("""CREATE TABLE downloads (id, moduleid, link, title, chapterslinks,
+                       chaptersnames, chaptersstatus, saveto, taskstatus)""")
+        db.executemany("INSERT INTO downloads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+            (1, "site", "series", "Example", "archived\nmissing", "Ch01\nCh02", "D\nF", "N:/Example", 0),
+            (2, "site", "series", "Example", "failed", "Ch03", "F", "N:/Example", 7),
+            (3, "site", "series", "Example", "active", "Ch04", "", "N:/Example", 1),
+        ))
+    args = ({"example/ch01.cbz"}, tmp_path, [PureWindowsPath("N:/")])
+    _, original, _, _, _ = archive_matching.existing_fmd(*args)
+    _, pending, confirmed, _, _ = archive_matching.existing_fmd(*args, include_dormant=False)
+    assert len(original) == 4
+    assert pending == {("site", "series", "active")}
+    assert confirmed == {("site", "series", "archived")}
+
+
+def test_release_dormant_routes_preserves_other_chapters_and_ignores_protected_tasks():
+    db = sqlite3.connect(":memory:")
+    with closing(db), db:
+        db.execute("""CREATE TABLE downloads (
+            id INTEGER PRIMARY KEY, moduleid, link, chapterslinks, chaptersnames, chaptersstatus,
+            chapterptr, numberofpages, currentpage, progress, pagelinks, pagecontainerlinks, filenames,
+            status, taskstatus)""")
+        db.executemany("""INSERT INTO downloads
+            (id,moduleid,link,chapterslinks,chaptersnames,chaptersstatus,taskstatus)
+            VALUES (?, 'site', 'series', ?, ?, ?, ?)""", (
+            (1, "move\nleave\narchived", "Ch01\nCh02\nCh03", "F\nP\nD", 7),
+            (2, "protected", "Ch04", "P", 0),
+            (3, "entire", "Ch05", "P", 0),
+        ))
+        requested = {("site", "series", name) for name in ("move", "archived", "protected", "entire")}
+        assert fmd2_queue.release_dormant_routes(db, requested, protected={2}) == {
+            ("site", "series", "move"), ("site", "series", "entire"),
+        }
+        assert db.execute("SELECT id,chapterslinks,chaptersstatus FROM downloads ORDER BY id").fetchall() == [
+            (1, "leave\r\narchived\r\n", "P\r\nD\r\n"), (2, "protected", "P"),
+        ]
+        originals = dict(db.execute("SELECT task,original_row FROM dormant_download_backups"))
+        assert set(originals) == {1, 3}
+        assert json.loads(originals[1])["chapterslinks"] == "move\nleave\narchived"
 
 
 def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candidates(monkeypatch):
