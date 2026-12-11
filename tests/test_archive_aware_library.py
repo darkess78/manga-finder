@@ -1,8 +1,9 @@
+import json
 from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import PureWindowsPath
 
-from manga_finder.library import archive_matching, inventory, planner
+from manga_finder.library import archive_matching, inventory, planner, status
 
 
 def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candidates(monkeypatch):
@@ -73,6 +74,31 @@ def test_numbered_parts_do_not_share_an_archive_or_live_source(monkeypatch):
     assert summary["chapters"] == {"possible_archive_match": 1, "paused": 2}
     assert plan["new_tasks"][0]["chapters"] == [
         ["Chapter 65.2", "Example -.- Ch0065.2"], ["Chapter 65.10", "Example -.- Ch0065.10"],
+    ]
+
+
+def test_publisher_catalog_keeps_access_and_publication_evidence():
+    coverage = [{
+        "title": "Example",
+        "direct_external_links_for_gaps": {"1.1": [
+            "https://global.manga-up.com/manga/142/51?ref=example",
+            "https://other.example/manga/142/52",
+        ]},
+    }]
+    assert status.manga_up_targets(coverage)["142"]["chapters"] == {"51"}
+    catalog = {"titleName": "Example", "tags": [{"name": "Completed"}], "chapters": [
+        {"id": 54, "mainName": "Chapter 66.1", "consumptionType": 1, "price": 80},
+        {"id": 53, "mainName": "Chapter 65.10", "published": "Sep 09, 2026", "price": 40, "isFinalChapter": True},
+        {"id": 51, "mainName": "Chapter 1.1", "published": "Jul 01, 2022", "consumptionType": 3},
+    ]}
+    script = json.dumps({"props": {"pageProps": {"data": catalog}}})
+    checked = status.read_manga_up_catalog(
+        f'<script id="__NEXT_DATA__" type="application/json">{script}</script>', {"51", "53", "54"},
+    )
+    assert checked["completed"] and checked["final_chapter"] == "Chapter 65.10"
+    assert checked["latest_published"]["label"] == "Chapter 65.10"
+    assert [checked["linked_chapters"][key]["catalog_access"] for key in ("51", "53", "54")] == [
+        "free", "member_or_locked", "scheduled",
     ]
 
 

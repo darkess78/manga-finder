@@ -393,6 +393,26 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     plan, report, summary = construct_plan(
         series, catalog, archive_db, snapshot, historical_roots, other_archive_root, alternates
     )
+    publisher_by_title = defaultdict(list)
+    for document in read_evidence(evidence, "manga-up-publisher*.json"):
+        for publisher in document["manga_up"].values():
+            if "error" not in publisher:
+                for title in publisher["library_titles"]:
+                    publisher_by_title[title].append({
+                        key: publisher[key] for key in (
+                            "title", "url", "completed", "final_chapter", "latest_published", "next_update",
+                        )
+                    })
+    for row in report:
+        editions = publisher_by_title.get(row["title"])
+        if editions:
+            row["publisher_evidence"] = editions
+            if len(editions) == 1:
+                official = editions[0]
+                if official["completed"]:
+                    row["publication_status"] = "Manga UP! marks the linked English edition completed"
+                elif official["next_update"]:
+                    row["publication_status"] = f"Manga UP! lists an English release. {official['next_update']}"
     summary["indexed_mangadex_feeds"] = len(feeds)
     summary["indexed_asura_series"] = len(asura["series"])
     summary["recorded_fmd2_probes"] = len(probe_evidence["results"])

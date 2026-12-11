@@ -34,6 +34,9 @@ def add_parser(subparsers):
     labels = actions.add_parser("status", help="Record source status labels without treating them as verified")
     labels.add_argument("ids", type=Path)
     labels.add_argument("output", type=Path)
+    publisher = actions.add_parser("manga-up-status", help="Check linked Manga UP! catalogs for publication and access")
+    publisher.add_argument("coverage", type=Path)
+    publisher.add_argument("output", type=Path)
 
     candidates = actions.add_parser("discover", help="Find alternate URLs from FMD2 catalogs")
     candidates.add_argument("backup_index", type=Path)
@@ -48,7 +51,7 @@ def add_parser(subparsers):
     select.add_argument("output", type=Path)
     select.add_argument("--per-site", type=int, default=20)
     select.add_argument("--per-title", type=int, default=3)
-    select.add_argument("--exclude", type=Path)
+    select.add_argument("--exclude", type=Path, action="append", default=[])
 
     probe = actions.add_parser("prepare-probes", help="Prepare an isolated FMD2 profile for read-only checks")
     probe.add_argument("cases", type=Path)
@@ -126,6 +129,8 @@ def run(args):
             raise ValueError("MangaDex requires --ids or --backup-index")
     elif action == "status":
         status.fetch_status_evidence(args.ids, args.output)
+    elif action == "manga-up-status":
+        status.fetch_manga_up_evidence(read_json(args.coverage), args.output)
     elif action == "discover":
         args.cache.mkdir(parents=True, exist_ok=True)
         wanted = args.cache / "wanted-titles.json"
@@ -137,7 +142,7 @@ def run(args):
         if coverage and "source" not in coverage[0]:
             for row in coverage:
                 row["source"] = next((site["site"] for site in row["observed_coverage"]), "")
-        previous = read_json(args.exclude) if args.exclude else []
+        previous = [row for path in args.exclude for row in read_json(path)]
         priorities = {exact_title_key(row["title"]): row["counts"].get("no_live_source", 0)
                       for row in coverage}
         cases = probe_selection.select(matches, coverage, args.per_site, args.per_title, previous, priorities)
