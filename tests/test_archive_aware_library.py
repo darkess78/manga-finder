@@ -401,3 +401,31 @@ def test_verified_archive_number_correction_preserves_the_actual_new_chapter(tmp
     existing, chapters, _ = archive_matching.read_archive_paths(new_index, tmp_path, number_corrections=corrections)
     assert relative.casefold() in existing
     assert chapters["example"] == {"102"}
+
+
+def test_observed_edition_under_review_stays_visible_without_being_queued(monkeypatch):
+    monkeypatch.setattr(archive_matching, "read_archive_paths", lambda *args: (set(), {}, set()))
+    monkeypatch.setattr(archive_matching, "existing_fmd",
+                        lambda *args: (defaultdict(set), set(), set(), [], {}))
+    title = planner.Series("Example", {"example"}, expected={"1.2", "2.2", "3.2"})
+    series = {"example": title}
+    mirror = planner.Edition("MangaGoku", "mirror", "/series/example", "https://mirror.test/example")
+    native = planner.Edition("XComic", "native", "/source/example", "https://native.test/example")
+    for label in ("1.2", "2.2", "3.2"):
+        title.observe(mirror, label, "mirror-" + label)
+    title.observe(native, "2.2", "native-2.2")
+    evidence = {"title": "Example", "module": "mirror", "series_link": "/series/example",
+                "reason": "Reader is accessible. Its artwork may already be archived."}
+    planner.add_edition_reviews(series, {"example": {"example"}}, [{"chapters": [
+        dict(evidence, number="1.2", chapter_link="mirror-1.2"),
+        dict(evidence, number="2.2", chapter_link="mirror-2.2"),
+        dict(evidence, number="3.2", chapter_link="unrelated-route"),
+    ]}])
+    plan, report, summary = planner.construct_plan(series, {"matches": {}}, None, None, [], None)
+    assert {task["source"]: [link for link, _ in task["chapters"]] for task in plan["new_tasks"]} == {
+        "MangaGoku": ["mirror-3.2"], "XComic": ["native-2.2"],
+    }
+    assert next(row["count"] for row in report[0]["observed_coverage"] if row["site"] == "MangaGoku") == 3
+    assert report[0]["chapters_without_live_coverage"] == []
+    assert set(report[0]["observed_editions_under_review"]) == {"1.2", "2.2"}
+    assert summary["chapters"] == {"needs_archive_edition_review": 1, "paused": 2}

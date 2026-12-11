@@ -76,6 +76,7 @@ class Series:
     image_samples: dict = field(default_factory=dict)
     chapter_equivalences: list[ChapterEquivalence] = field(default_factory=list)
     archived_routes: list[dict] = field(default_factory=list)
+    edition_reviews: dict = field(default_factory=dict)
     chapter_numbering_limit: int | None = None
 
     def observe(self, edition, number, url):
@@ -206,6 +207,19 @@ def read_archive_number_corrections(documents):
                 version = (path.as_posix().casefold(), item["size"], item["modified_ns"])
                 candidates[version].add(number)
     return {version: next(iter(numbers)) for version, numbers in candidates.items() if len(numbers) == 1}
+
+
+def add_edition_reviews(series, aliases, documents):
+    for document in documents:
+        for item in document.get("chapters", ()):
+            entry = exact_identity(item["title"], item.get("author"), series, aliases)
+            number = inventory.chapter_key(item["number"])
+            module = item["module"]
+            series_link = inventory.normalized_key(module, item["series_link"])
+            chapter_link = inventory.normalized_key(module, item["chapter_link"], chapter=True)
+            if entry is not None and number and series_link and chapter_link and item.get("reason"):
+                route = (module, series_link, chapter_link)
+                series[entry].edition_reviews[number, route] = item["reason"]
 
 
 def resolve_chapter_equivalences(entry):
@@ -389,6 +403,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
         unresolved = []
         archive_candidates_without_source = []
         alternate_editions_needing_review = {}
+        observed_editions_under_review = {}
         numbering_review = []
         cover = [
             {"site": edition.site, "url": edition.url,
@@ -417,6 +432,19 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             if number in equivalents:
                 reasons["same_chapter_in_verified_edition"] += 1
                 continue
+            reviewed = {
+                edition: entry.edition_reviews[number, pending_lookup[edition, number]]
+                for edition in choices_for_number if (number, pending_lookup[edition, number]) in entry.edition_reviews
+            }
+            if reviewed:
+                observed_editions_under_review[number] = [
+                    {"site": edition.site, "url": edition.url, "chapter": entry.sources[edition][number], "reason": reason}
+                    for edition, reason in reviewed.items()
+                ]
+                choices_for_number = [edition for edition in choices_for_number if edition not in reviewed]
+                if not choices_for_number:
+                    reasons["needs_archive_edition_review"] += 1
+                    continue
             has_archive_candidate = number in archive_chapters or number in possibly_archived_equivalents
             if not choices_for_number:
                 if has_archive_candidate:
@@ -487,6 +515,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             "chapters_without_live_coverage": display_ranges(unresolved),
             "archive_candidate_chapters_without_live_coverage": display_ranges(archive_candidates_without_source),
             "alternate_editions_needing_archive_review": alternate_editions_needing_review,
+            "observed_editions_under_review": observed_editions_under_review,
             "chapters_needing_numbering_review": display_ranges(numbering_review),
             "direct_external_links_for_gaps": {
                 number: sorted(entry.direct_links[number])
@@ -604,6 +633,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     apply_publisher_numbering_limits(series, aliases, publisher_documents)
     add_verified_chapter_equivalences(series, aliases, read_evidence(evidence, "verified-chapter-equivalences*.json"))
     add_verified_archived_routes(series, aliases, read_evidence(evidence, "verified-archived-routes*.json"))
+    add_edition_reviews(series, aliases, read_evidence(evidence, "observed-edition-review*.json"))
     for samples in read_evidence(evidence, "same-chapter-quality*.json"):
         for sample in samples:
             identity = exact_identity(sample["title"], None, series, aliases)
