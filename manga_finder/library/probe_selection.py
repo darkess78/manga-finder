@@ -10,6 +10,8 @@ FILES = {
     "MangaFire": "MangaFire.lua", "MangaDotNet": "MangaDotNet.lua", "MangaKatana": "MangaKatana.lua",
     "MangaHub": "MangaHubIO.lua", "MangaNato": "MangaNato.lua", "MangaKakalot": "MangaKakalot.lua",
     "WEBTOON": "WebToons.lua", "LHTranslation": "LHTranslation.lua", "GDScans": "GDScans.lua",
+    "FlameComics": "FlameComics.lua", "Comix": "Comix.lua", "MangaPark": "MangaPark.lua",
+    "OniSaga": "OniSaga.lua", "MangaBall": "MangaBall.lua", "KaliScanIo": "KaliScan.lua",
 }
 SOURCE_NAMES = {"Mangahere": "MangaHere", "MangaFox": "FanFox", "Webtoons.com": "WEBTOON",
                 "Manganato": "MangaNato", "Mangakakalot": "MangaKakalot"}

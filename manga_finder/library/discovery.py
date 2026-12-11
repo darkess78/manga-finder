@@ -28,12 +28,21 @@ MODULES = {
     "37538acb3171418bbf5a52b3e255afb6": ("LHTranslation", "https://lhtranslation.net"),
     "f1371b4a0cd04254ae4b1f5065a46dc8": ("GDScans", "https://gdscans.com"),
     "8f7396a288e947bba73556c9b0ec41d4": ("ZinManga", "https://www.zinmanga.net"),
+    "88a001d7619244ef98d13ecd869b8e64": ("Comix", "https://comix.li"),
+    "32b25f04931b414a803286a6f8cabd8d": ("MangaPark", "https://mangapark.net"),
+    "a791d82a6e584cd0909029560bbb4926": ("OniSaga", "https://onisaga.com"),
+    "0b6ee312575e4f3583a89c62ce2ed18f": ("MangaBall", "https://mangaball.com"),
+    "fb34a56c83f54b19b57a9a92070fe899": ("FlameComics", "https://flamecomics.xyz"),
+    "694ff34a6ae4469fbdaecf8d3aebb6eb": ("KaliScanIo", "https://kaliscan.io"),
 }
 EXTRA = {
     "23eb3a472201427e8824ecdd5223bad7", "64b2532a580f4ebd89850b2a567478",
     "29826228ef9e4d1bad17f4c22e8d9951", "889f027efe74448883db0f3fecf3d279",
     "a4f873c854b248769284896607dfb4dd", "fa8bb4d1ceea4c8fa0e98c00755f95d4",
     "74674292e13c496699b8c5e4efd4b583",
+    "88a001d7619244ef98d13ecd869b8e64", "32b25f04931b414a803286a6f8cabd8d",
+    "a791d82a6e584cd0909029560bbb4926", "0b6ee312575e4f3583a89c62ce2ed18f",
+    "fb34a56c83f54b19b57a9a92070fe899", "694ff34a6ae4469fbdaecf8d3aebb6eb",
 }
 
 
@@ -84,22 +93,27 @@ def discover(input_path, output_path, app, catalogs, extractor=None):
             continue
         matched = 0
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.text_factory = lambda value: value.decode("utf-8", errors="replace")
             for link, title, alt_titles, authors, count in db.execute(
                 "SELECT link,title,alttitles,authors,numchapter FROM masterlist"
             ):
-                names = [(title, "title")]
+                if not link or "\ufffd" in link:
+                    continue
+                clean_title = title if title and "\ufffd" not in title else ""
+                names = [(clean_title, "title")] if clean_title else []
                 if alt_titles:
-                    names += [(alt, "alternate title") for alt in alt_titles.splitlines() if alt]
+                    names += [(alt, "alternate title") for alt in alt_titles.splitlines()
+                              if alt and "\ufffd" not in alt]
                 for name, kind in names:
                     matches = title_aliases.get(key(name), set())
-                    if len(matches) != 1 or not link:
+                    if len(matches) != 1:
                         continue
                     code = next(iter(matches))
-                    author = key(authors)
+                    author = key(authors) if authors and "\ufffd" not in authors else ""
                     expected = {key(name) for name in wanted[code]["authors"] if name}
                     candidates.setdefault(code, {})[module_id, link] = {
                         "site": site, "module": module_id, "link": link,
-                        "url": urljoin(base + "/", link), "title": title,
+                        "url": urljoin(base + "/", link), "title": clean_title or name,
                         "matched_via": kind, "catalog_chapter_count": count,
                         "author_match": (bool(any(a in author or author in a for a in expected))
                                          if author and expected else None),
