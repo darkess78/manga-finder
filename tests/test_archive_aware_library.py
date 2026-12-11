@@ -262,6 +262,28 @@ def test_verified_publisher_status_uses_canonical_title_and_preserves_source_lab
     assert report[0]["publisher_evidence"][-1]["final_chapter"] == "200.3"
 
 
+def test_publisher_numbering_limit_keeps_observed_outliers_out_of_the_queue(monkeypatch):
+    monkeypatch.setattr(archive_matching, "read_archive_paths", lambda *args: (set(), {}, set()))
+    monkeypatch.setattr(archive_matching, "existing_fmd",
+                        lambda *args: (defaultdict(set), set(), set(), [], {}))
+    entry = planner.Series("Example", {"example"}, authors={"Author"}, expected={"44", "45", "292"})
+    series = {"example": entry}
+    identities = {"example": {"example"}}
+    mirror = planner.Edition("Mirror", "mirror", "/series/example", "https://mirror.example/series/example")
+    for label in entry.expected:
+        entry.observe(mirror, label, label)
+    valid = {"library_title": "Example", "author": "Author", "url": "https://publisher.example/finale",
+             "final_chapter": "44", "chapter_numbering_limit": 45}
+    planner.apply_publisher_numbering_limits(series, identities, [{"editions": [
+        valid, dict(valid, author="Second Writer", chapter_numbering_limit=300),
+    ]}])
+    plan, report, summary = planner.construct_plan(series, {"matches": {}}, None, None, [], None)
+    assert [chapter[0] for chapter in plan["new_tasks"][0]["chapters"]] == ["44", "45"]
+    assert report[0]["observed_coverage"][0]["furthest"] == "292"
+    assert report[0]["chapters_needing_numbering_review"] == ["292"]
+    assert summary["chapters"]["needs_chapter_numbering_review"] == 1
+
+
 def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path):
     root = tmp_path / "archive"
     title = root / "A title"

@@ -74,6 +74,7 @@ class Series:
     alias_evidence: list = field(default_factory=list)
     image_samples: dict = field(default_factory=dict)
     chapter_equivalences: list[ChapterEquivalence] = field(default_factory=list)
+    chapter_numbering_limit: int | None = None
 
     def observe(self, edition, number, url):
         if number is not None and url:
@@ -346,6 +347,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             part for number, item in equivalents.items() if number in archive_chapters for part in item.canonical
         }
         unresolved = []
+        numbering_review = []
         cover = [
             {"site": edition.site, "url": edition.url,
              "count": len(entry.sources[edition]), "furthest": max(entry.sources[edition], key=inventory.chapter_order),
@@ -354,6 +356,11 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             for edition in site_order if entry.sources[edition]
         ]
         for number in sorted(entry.expected, key=inventory.chapter_order):
+            if (entry.chapter_numbering_limit is not None
+                    and inventory.chapter_order(number)[0] > entry.chapter_numbering_limit):
+                numbering_review.append(number)
+                reasons["needs_chapter_numbering_review"] += 1
+                continue
             if number in equivalents:
                 reasons["same_chapter_in_verified_edition"] += 1
                 continue
@@ -422,6 +429,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 for edition, numbers in picks.items()
             ],
             "chapters_without_live_coverage": display_ranges(unresolved),
+            "chapters_needing_numbering_review": display_ranges(numbering_review),
             "direct_external_links_for_gaps": {
                 number: sorted(entry.direct_links[number])
                 for number in unresolved if number in entry.direct_links
@@ -465,15 +473,31 @@ def read_evidence(directory, pattern):
         yield json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def add_verified_publisher_status(report, series, aliases, documents):
-    by_title = defaultdict(dict)
+def verified_publisher_editions(series, aliases, documents):
     for document in documents:
         for item in document["editions"]:
             identity = exact_identity(item["library_title"], item.get("author"), series, aliases)
             url = urlsplit(item["url"])
             if identity is not None and url.scheme == "https" and url.hostname:
-                note = {key: value for key, value in item.items() if key != "library_title"}
-                by_title[series[identity].title][item["url"]] = note
+                yield identity, item
+
+
+def apply_publisher_numbering_limits(series, aliases, documents):
+    limits = defaultdict(set)
+    for identity, item in verified_publisher_editions(series, aliases, documents):
+        limit = item.get("chapter_numbering_limit")
+        if type(limit) is int and limit >= 0:
+            limits[identity].add(limit)
+    for identity, values in limits.items():
+        if len(values) == 1:
+            series[identity].chapter_numbering_limit = next(iter(values))
+
+
+def add_verified_publisher_status(report, series, aliases, documents):
+    by_title = defaultdict(dict)
+    for identity, item in verified_publisher_editions(series, aliases, documents):
+        note = {key: value for key, value in item.items() if key != "library_title"}
+        by_title[series[identity].title][item["url"]] = note
 
     for row in report:
         evidence = list(by_title.get(row["title"], {}).values())
@@ -518,6 +542,8 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
             dex_ids.setdefault(next(iter(candidates)), next(iter(keys)))
     add_mangadex(series, dex_ids, aliases, {"series": feeds}, status_dex)
     add_observations(series, aliases, probe_evidence)
+    publisher_documents = list(read_evidence(evidence, "verified-publisher-status*.json"))
+    apply_publisher_numbering_limits(series, aliases, publisher_documents)
     add_verified_chapter_equivalences(series, aliases, read_evidence(evidence, "verified-chapter-equivalences*.json"))
     for samples in read_evidence(evidence, "same-chapter-quality*.json"):
         for sample in samples:
@@ -551,7 +577,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
                     row["publication_status"] = "Manga UP! marks the linked English edition completed"
                 elif official["next_update"]:
                     row["publication_status"] = f"Manga UP! lists an English release. {official['next_update']}"
-    add_verified_publisher_status(report, series, aliases, read_evidence(evidence, "verified-publisher-status*.json"))
+    add_verified_publisher_status(report, series, aliases, publisher_documents)
     summary["indexed_mangadex_feeds"] = len(feeds)
     summary["indexed_asura_series"] = len(asura["series"])
     summary["recorded_fmd2_probes"] = len(probe_evidence["results"])
