@@ -21,7 +21,7 @@ MODULES = {
     "Zinmanga": "8f7396a288e947bba73556c9b0ec41d4",
 }
 GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-CHAPTER = re.compile(r"(?:^|[^a-z])ch(?:apter)?[ ._-]*(\d+(?:[.,]\d+)?)\b", re.I)
+CHAPTER = re.compile(r"(?:^|[^a-z])ch(?:apter)?[ ._-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I)
 CHAPTER_NUMBER = re.compile(r"([0-9]{1,20})(?:[.,]([0-9]{1,20}))?")
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 

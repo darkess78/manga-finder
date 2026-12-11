@@ -44,6 +44,8 @@ def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candida
 
 def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges():
     assert archive_matching.archive_number("Group_Ch.13.2.cbz") == "13.2"
+    assert archive_matching.archive_number("chapmanganato.to_Chapter 100_ Luckily You're Safe.cbz") == "100"
+    assert planner.observed_number("source", "/chapter", "Chapter 13.2_Extra") == "13.2"
     assert archive_matching.archive_number("Chapter 1-5.cbz") is None
     assert archive_matching.archive_number("Series -.- Ch0000.cbz") == "0"
     assert archive_matching.safe_folder("CON") == "_CON"

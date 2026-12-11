@@ -19,7 +19,9 @@ PREFERENCE = {
     "MangaDotNet": 6, "MangaHere": 7, "FanFox": 8, "MangaKatana": 9,
     "MangaK": 10, "MangaNato": 11, "MangaKakalot": 12, "MangaGo": 13, "MangaHub": 14,
 }
-EPISODE = re.compile(r"(?:^|[^a-z])(?:episode|ep|chapter|ch)[ ._#-]*(\d+(?:[.,]\d+)?)\b", re.I)
+EPISODE = re.compile(
+    r"(?:^|[^a-z])(?:episode|ep|chapter|ch)[ ._#-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I
+)
 
 
 def observed_number(module, chapter_link, chapter_title):
