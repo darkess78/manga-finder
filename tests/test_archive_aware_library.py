@@ -3,8 +3,9 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date
 from pathlib import PureWindowsPath
+from zipfile import ZipFile
 
-from manga_finder.library import archive_matching, inventory, planner, status
+from manga_finder.library import archive_matching, archive_metadata, inventory, planner, status
 
 
 def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candidates(monkeypatch):
@@ -148,3 +149,21 @@ def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path
     assert counts["archive_count"] == 1
     assert counts["paths_recovered_from_previous_inventory"] == 1
     assert chapter.read_bytes() == b"test archive"
+
+
+def test_comicinfo_resolves_an_ambiguous_archive_read_only(tmp_path):
+    root = tmp_path / "archive"
+    title = root / "Example"
+    title.mkdir(parents=True)
+    path = title / "Ch.65 - 10-Year-Old Hero.cbz"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("ComicInfo.xml", "<ComicInfo><Number>65.10</Number></ComicInfo>")
+    before = path.read_bytes()
+    index = tmp_path / "archive.sqlite"
+    inventory.catalog_archives(root, index)
+    assert archive_matching.archive_number(path.name) is None
+    assert archive_metadata.resolve_archive_chapters(index, root) == {"resolved": 1}
+    _, chapters, _ = archive_matching.read_archive_paths(index, tmp_path)
+    assert chapters["example"] == {"65.10"}
+    assert archive_metadata.resolve_archive_chapters(index, root) == {}
+    assert path.read_bytes() == before

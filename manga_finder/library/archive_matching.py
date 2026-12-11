@@ -115,13 +115,21 @@ def read_archive_paths(nas_db, snapshot, other_archive_root=None):
     by_title = defaultdict(set)
     uncertain = set()
     with read_db(nas_db) as nas:
-        for path, folder, filename in nas.execute(
-            "SELECT path,folder,filename FROM archives WHERE size>0"
+        has_metadata = nas.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='archive_chapter_metadata'"
+        ).fetchone()
+        metadata = {
+            (path, size, modified): chapter for path, size, modified, chapter in nas.execute(
+                "SELECT path,size,modified_ns,chapter FROM archive_chapter_metadata WHERE chapter IS NOT NULL"
+            )
+        } if has_metadata else {}
+        for path, folder, filename, size, modified in nas.execute(
+            "SELECT path,folder,filename,size,modified_ns FROM archives WHERE size>0"
         ):
             paths.add(path.casefold())
             key = title_key(folder)
             if key:
-                number = archive_number(filename)
+                number = archive_number(filename) or metadata.get((path, size, modified))
                 by_title[key].add(number)
                 if len(Path(path).parts) > 2 and number is None:
                     uncertain.add(key)

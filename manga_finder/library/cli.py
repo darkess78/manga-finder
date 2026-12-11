@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
 from ..matching import exact_title_key
-from . import catalogs, discovery, fmd2_probe, fmd2_queue, inventory, planner, probe_selection, quality, status
+from . import archive_metadata, catalogs, discovery, fmd2_probe, fmd2_queue, inventory, planner, probe_selection, quality, status
 from .archive_matching import GUID, read_db
 
 
@@ -24,6 +24,9 @@ def add_parser(subparsers):
     archives.add_argument("input", type=Path)
     archives.add_argument("output", type=Path)
     archives.add_argument("--previous", type=Path, help="Recheck paths omitted from a previous scan")
+    archive_chapters = actions.add_parser("archive-chapters", help="Read chapter numbers from ambiguous archives' ComicInfo")
+    archive_chapters.add_argument("index", type=Path)
+    archive_chapters.add_argument("archive_root", type=Path)
 
     fetch = actions.add_parser("catalog", help="Fetch public chapter listings")
     fetch.add_argument("source", choices=("asura", "mangadex"))
@@ -118,6 +121,10 @@ def run(args):
         print(json.dumps(result, ensure_ascii=True))
         if result["read_errors"]:
             raise ValueError("Archive scan was incomplete. Rerun before using this inventory.")
+    elif action == "archive-chapters":
+        if not args.index.is_file() or not args.archive_root.is_dir():
+            raise ValueError("The archive index and read-only archive root must exist")
+        print(json.dumps(archive_metadata.resolve_archive_chapters(args.index, args.archive_root)))
     elif action == "catalog":
         if args.source == "asura":
             catalogs.fetch_asura(args.output)
