@@ -127,6 +127,43 @@ def test_numbered_parts_do_not_share_an_archive_or_live_source(monkeypatch):
     ]
 
 
+def test_verified_chapter_equivalence_requires_every_part_and_preserves_bonus_chapters(monkeypatch):
+    archived = set()
+    monkeypatch.setattr(archive_matching, "read_archive_paths",
+                        lambda *args: (set(), {"example": archived}, set()))
+    monkeypatch.setattr(archive_matching, "existing_fmd",
+                        lambda *args: (defaultdict(set), set(), set(), [], {}))
+    item = planner.Series("Example", {"example"}, authors={"Author"},
+                          expected={"65", "65.1", "65.2", "65.10"})
+    series = {"example": item}
+    aliases = {"example": {"example"}}
+    mirror = planner.Edition("Asura Scans", planner.ASURA, "comics/example", "https://mirror.test/example")
+    canonical = planner.Edition("XComic", planner.XCOMIC, "/source/example", "https://canonical.test/example")
+    for number in item.expected:
+        item.observe(mirror, number, f"/mirror/{number}")
+    item.observe(canonical, "65.1", "/official/first")
+    evidence = {"chapters": [{"title": "Example", "author": "Author", "duplicate": "65",
+                              "canonical": ["65.1", "65.2"], "canonical_url": canonical.url,
+                              "comparison": "Both parts match the whole chapter in page order."}]}
+
+    planner.add_verified_chapter_equivalences(series, aliases, [evidence])
+    assert not item.chapter_equivalences
+    item.observe(canonical, "65.2", "/official/second")
+    planner.add_verified_chapter_equivalences(series, aliases, [evidence])
+
+    plan, report, summary = planner.construct_plan(series, {"matches": {}}, None, None, [], None)
+    assert {t["link"]: [chapter[0] for chapter in t["chapters"]] for t in plan["new_tasks"]} == {
+        mirror.link: ["/mirror/65.10"], canonical.link: ["/official/first", "/official/second"],
+    }
+    assert summary["chapters"]["same_chapter_in_verified_edition"] == 1
+    assert report[0]["verified_chapter_equivalences"][0]["canonical"] == ("65.1", "65.2")
+
+    archived.add("65")
+    plan, _, summary = planner.construct_plan(series, {"matches": {}}, None, None, [], None)
+    assert [task["chapters"] for task in plan["new_tasks"]] == [[["/mirror/65.10", "Example -.- Ch0065.10"]]]
+    assert summary["chapters"]["possible_archive_match"] == 2
+
+
 def test_probe_accepts_english_site_alias_and_repeated_chapter_number():
     site = planner.XCOMIC
     item = planner.Series("Example", {"example"}, authors={"Author"})

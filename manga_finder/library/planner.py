@@ -53,6 +53,14 @@ class Edition:
     url: str
 
 
+@dataclass(frozen=True)
+class ChapterEquivalence:
+    duplicate: str
+    canonical: tuple[str, ...]
+    edition: Edition
+    comparison: str
+
+
 @dataclass
 class Series:
     title: str
@@ -65,6 +73,7 @@ class Series:
     direct_links: defaultdict = field(default_factory=lambda: defaultdict(set))
     alias_evidence: list = field(default_factory=list)
     image_samples: dict = field(default_factory=dict)
+    chapter_equivalences: list[ChapterEquivalence] = field(default_factory=list)
 
     def observe(self, edition, number, url):
         if number is not None and url:
@@ -139,6 +148,45 @@ def exact_identity(title, authors, series, by_alias):
             return None
         return identity
     return None
+
+
+def add_verified_chapter_equivalences(series, aliases, documents):
+    for document in documents:
+        for item in document.get("chapters", ()):
+            identity = exact_identity(item["title"], item.get("author"), series, aliases)
+            duplicate = inventory.chapter_key(item["duplicate"])
+            canonical = tuple(inventory.chapter_key(number) for number in item["canonical"])
+            if (identity is None or duplicate is None or not canonical or None in canonical
+                    or duplicate in canonical or len(set(canonical)) != len(canonical)
+                    or not item.get("comparison") or urlsplit(item["canonical_url"]).scheme != "https"):
+                continue
+            entry = series[identity]
+            verified_editions = [
+                edition for edition, chapters in entry.sources.items()
+                if edition.url == item["canonical_url"] and set(canonical) <= chapters.keys()
+            ]
+            if len(verified_editions) == 1:
+                entry.chapter_equivalences.append(ChapterEquivalence(
+                    duplicate, canonical, verified_editions[0], item["comparison"],
+                ))
+
+
+def resolve_chapter_equivalences(entry):
+    by_duplicate = defaultdict(dict)
+    for item in entry.chapter_equivalences:
+        by_duplicate[item.duplicate][(item.canonical, item.edition)] = item
+    resolved = {
+        number: next(iter(mapping.values()))
+        for number, mapping in by_duplicate.items() if len(mapping) == 1
+    }
+    sources = defaultdict(set)
+    for equivalence in resolved.values():
+        for number in equivalence.canonical:
+            sources[number].add(equivalence.edition)
+    return {
+        number: item for number, item in resolved.items()
+        if all(part not in by_duplicate and len(sources[part]) == 1 for part in item.canonical)
+    }
 
 
 def add_asura(series, by_alias, asura, statuses):
@@ -290,6 +338,13 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                                 inventory.normalized_key(edition.module, chapter, chapter=True))
             for edition, chapters in entry.sources.items() for number, chapter in chapters.items()
         }
+        equivalents = resolve_chapter_equivalences(entry)
+        canonical_editions = {
+            number: item.edition for item in equivalents.values() for number in item.canonical
+        }
+        possibly_archived_equivalents = {
+            part for number, item in equivalents.items() if number in archive_chapters for part in item.canonical
+        }
         unresolved = []
         cover = [
             {"site": edition.site, "url": edition.url,
@@ -299,7 +354,11 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             for edition in site_order if entry.sources[edition]
         ]
         for number in sorted(entry.expected, key=inventory.chapter_order):
-            choices_for_number = [edition for edition in site_order if number in entry.sources[edition]]
+            if number in equivalents:
+                reasons["same_chapter_in_verified_edition"] += 1
+                continue
+            choices_for_number = ([canonical_editions[number]] if number in canonical_editions else
+                                  [edition for edition in site_order if number in entry.sources[edition]])
             if not choices_for_number:
                 unresolved.append(number)
                 reasons["no_live_source"] += 1
@@ -321,7 +380,8 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 reasons["verified_archive"] += 1
             elif any(pending_lookup[e, number] in pending for e in choices_for_number):
                 reasons["already_in_fmd_queue"] += 1
-            elif number in archive_chapters or None in archive_chapters or alias_keys & uncertain:
+            elif (number in archive_chapters or number in possibly_archived_equivalents
+                  or None in archive_chapters or alias_keys & uncertain):
                 reasons["possible_archive_match"] += 1
             elif (not folder or filenames.get(folder.casefold(), identity) != identity):
                 reasons["needs_title_review"] += 1
@@ -351,6 +411,11 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
         results.append({
             "title": entry.title, "backup_favorite": bool(entry.backup_ids),
             "confirmed_aliases": entry.alias_evidence,
+            "verified_chapter_equivalences": [
+                {"duplicate": number, "canonical": item.canonical, "canonical_url": item.edition.url,
+                 "comparison": item.comparison}
+                for number, item in sorted(equivalents.items(), key=lambda pair: inventory.chapter_order(pair[0]))
+            ],
             "expected_number_count": len(entry.expected), "observed_coverage": cover,
             "preferred_source_ranges": [
                 {"site": edition.site, "url": edition.url, "chapters": display_ranges(numbers)}
@@ -453,6 +518,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
             dex_ids.setdefault(next(iter(candidates)), next(iter(keys)))
     add_mangadex(series, dex_ids, aliases, {"series": feeds}, status_dex)
     add_observations(series, aliases, probe_evidence)
+    add_verified_chapter_equivalences(series, aliases, read_evidence(evidence, "verified-chapter-equivalences*.json"))
     for samples in read_evidence(evidence, "same-chapter-quality*.json"):
         for sample in samples:
             identity = exact_identity(sample["title"], None, series, aliases)
