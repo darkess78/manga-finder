@@ -249,6 +249,30 @@ def test_title_identity_ignores_placeholder_authors_and_retains_real_author_chec
     assert planner.exact_identity("Example", "Updating", series, aliases) == "example"
 
 
+def test_asura_credit_mismatch_requires_proof_for_the_exact_series_route():
+    entry = planner.Series("Example", {"example"}, authors={"Adaptation Writer, Artist"})
+    series = {"example": entry}
+    aliases = {"example": {"example"}}
+    route = "example-catalog-suffix"
+    catalog = {"series": [{
+        "type": "manhwa", "title": "Example", "slug": "example", "author": "Novel Author",
+        "site_url": "/comics/" + route,
+        "chapters": [{"number": 1, "pages": 20, "premium": False, "url": "example/chapters/1"}],
+    }]}
+    group = {"title": "Example", "aliases": [], "sources": ["https://asurascans.com/comics/" + route]}
+    planner.add_verified_aliases(series, {}, aliases, [group])
+    planner.add_asura(series, aliases, catalog, {})
+    assert not entry.sources
+
+    group["sources"].append("https://publisher.example/comic/example")
+    planner.add_asura(series, aliases, catalog, {})
+    assert list(entry.sources.values()) == [{"1": "example/chapters/1"}]
+
+    catalog["series"][0].update(site_url="/comics/another-edition", slug="another-edition")
+    planner.add_asura(series, aliases, catalog, {})
+    assert len(entry.sources) == 1
+
+
 def test_publisher_catalog_keeps_access_and_publication_evidence():
     coverage = [{
         "title": "Example",

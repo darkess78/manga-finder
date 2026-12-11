@@ -54,6 +54,8 @@ records the furthest observed chapter, the actual ranges, chapter gaps, direct l
 where available, and alternate sites whose listings still need checking. Saved reader
 URLs for gaps retain their original spelling and require verification before queuing.
 Site labels like completed or hiatus are reported independently of chapter coverage.
+When creator credits vary, a verified alias can match an exact Asura catalog page
+using an independent title reference.
 The optional `quality` command compares public image samples and requires the
 `quality` extra.
 

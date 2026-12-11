@@ -257,12 +257,31 @@ def resolve_chapter_equivalences(entry):
     }
 
 
+def verified_asura_identity(item, series, by_alias):
+    route = urlsplit(item.get("site_url") or f"/comics/{item['slug']}").path.rstrip("/")
+    candidates = set().union(*(by_alias.get(key, set()) for key in verified_title_keys(item["title"])))
+    matches = set()
+    for identity in candidates:
+        for evidence in series[identity].alias_evidence:
+            urls = [urlsplit(source) for source in evidence["sources"]]
+            has_independent_source = any(url.scheme == "https" and url.hostname
+                                         and url.hostname.removeprefix("www.") != "asurascans.com" for url in urls)
+            if has_independent_source and any(
+                url.scheme == "https" and url.hostname in {"asurascans.com", "www.asurascans.com"}
+                and url.path.rstrip("/") == route for url in urls
+            ):
+                matches.add(identity)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def add_asura(series, by_alias, asura, statuses):
     for item in asura["series"]:
         if item.get("type") and str(item["type"]).casefold() not in {"comic", "comics", "manhwa", "manga", "manhua"}:
             continue
         slug = item["slug"]
         identity = exact_identity(item["title"], item["author"], series, by_alias)
+        if identity is None:
+            identity = verified_asura_identity(item, series, by_alias)
         if identity is None:
             identity = inventory.title_key(item["title"])
             if not identity or identity in series:
