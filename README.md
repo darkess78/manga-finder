@@ -54,6 +54,12 @@ When catalog rows provide counts and chapter numbers, discovery prioritizes broa
 coverage and recent chapters for native verification.
 Pass that list to `prepare-probes` and retain the captured observations for `plan`.
 `manga-finder library check-public-catalogs cases.json public-catalogs.json` reads exact MangaHere, MangaK, and Weeb Central chapter routes from the selected cases. The output records the displayed chapter numbers and reader URLs for media verification.
+
+`manga-finder library audit-archive-pages cases.json D:/Manga archive-audit.json`
+checks a CBZ against known source images. Each case provides an `archive` path
+relative to the archive root, a `source` reader URL, and an ordered `page_sha256`
+list from that reader. The report identifies changed page positions and count
+differences. This checks encoded bytes, so a re-encoded copy can produce a difference.
 `select-probes`, `prepare-probes`, and `capture-probes` allow a separate FMD2
 profile to verify which chapters those adapters can list. `source-coverage.json`
 records the furthest observed chapter, the actual ranges, chapter gaps, direct links

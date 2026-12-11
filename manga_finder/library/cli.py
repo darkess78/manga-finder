@@ -80,6 +80,11 @@ def add_parser(subparsers):
     sample.add_argument("cases", type=Path)
     sample.add_argument("output", type=Path)
 
+    audit = actions.add_parser("audit-archive-pages", help="Compare ordered CBZ images with known source page hashes")
+    audit.add_argument("cases", type=Path)
+    audit.add_argument("archive_root", type=Path)
+    audit.add_argument("output", type=Path)
+
     plan = actions.add_parser("plan", help="Compare coverage and generate a deduped paused queue")
     plan.add_argument("--backup-index", type=Path, required=True)
     plan.add_argument("--archive-index", type=Path, required=True)
@@ -189,6 +194,11 @@ def run(args):
         fmd2_probe.export(args.profile, args.output)
     elif action == "quality":
         quality.compare_samples(read_json(args.cases), args.output)
+    elif action == "audit-archive-pages":
+        from .archive_quality import audit
+
+        count = audit(read_json(args.cases), args.archive_root, args.output)
+        print(f"Checked {count} chapter archives against source page hashes.")
     elif action == "plan":
         result = planner.plan_library(
             args.backup_index, args.archive_index, args.fmd2_snapshot, args.evidence,
