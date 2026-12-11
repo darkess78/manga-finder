@@ -36,6 +36,18 @@ class ChapterScanResult:
     chapter_numbers: list[float] = field(default_factory=list)
     missing_chapters: list[float] = field(default_factory=list)
     notes: str = ""
+    best_match_site: str = ""
+    best_match_title: str = ""
+    best_match_confidence: float = 0.0
+    best_coverage_site: str = ""
+    best_coverage_title: str = ""
+    best_coverage_chapter_count: int = 0
+    best_coverage_status: str = ""
+    best_trusted_site: str = ""
+    best_trusted_title: str = ""
+    best_trusted_confidence: float = 0.0
+    best_trusted_coverage_status: str = ""
+    best_trusted_chapter_count: int = 0
 
     @property
     def chapter_count(self) -> int:

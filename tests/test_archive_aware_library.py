@@ -1,0 +1,74 @@
+from collections import defaultdict
+from contextlib import contextmanager
+from pathlib import PureWindowsPath
+
+from manga_finder.library import archive_matching, inventory, planner
+
+
+def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candidates(monkeypatch):
+    monkeypatch.setattr(
+        archive_matching, "read_archive_paths",
+        lambda *args: (set(), {"example": {"4"}}, set()),
+    )
+    monkeypatch.setattr(
+        archive_matching, "existing_fmd",
+        lambda *args: (defaultdict(set), set(), set(), [], {}),
+    )
+    item = planner.Series("Example", {"example"}, expected={"0", "1", "2", "3", "4", "5"})
+    asura = planner.Edition("Asura Scans", planner.ASURA, "comics/example", "https://asurascans.com/comics/example")
+    dex = planner.Edition("MangaDex", planner.DEX, "/title/123", "https://mangadex.org/title/123")
+    here = planner.Edition("MangaHere", "here", "/manga/example", "https://example.test/manga/example")
+    for source, numbers in ((asura, ("0", "1")), (dex, ("1", "2", "4")), (here, ("5",))):
+        for number in numbers:
+            item.observe(source, number, f"chapter/{number}")
+    item.statuses[asura.url] = {"site": asura.site, "label": "Completed"}
+    item.statuses[dex.url] = {"site": dex.site, "label": "Ongoing"}
+    item.direct_links["3"].add("https://example.test/manga/chapter-3")
+    lead = {"site": "MangaFire", "url": "https://example.test/catalog/example", "author_match": True}
+    plan, report, summary = planner.construct_plan(
+        {"example": item}, {"matches": {"example": [lead]}}, None, None, [], None,
+    )
+    assert [t["source"] for t in plan["new_tasks"]] == ["Asura Scans", "MangaDex", "MangaHere"]
+    assert [[link for link, _ in t["chapters"]] for t in plan["new_tasks"]] == [
+        ["chapter/0", "chapter/1"], ["chapter/2"], ["chapter/5"],
+    ]
+    assert summary["chapters"]["possible_archive_match"] == 1
+    assert report[0]["source_labels_conflict"]
+    assert report[0]["chapters_without_live_coverage"] == ["3"]
+    assert report[0]["direct_external_links_for_gaps"]["3"] and report[0]["catalog_sites_to_check"] == [lead]
+
+
+def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges():
+    assert archive_matching.archive_number("Group_Ch.13.2.cbz") == "13.2"
+    assert archive_matching.archive_number("Chapter 1-5.cbz") is None
+    assert archive_matching.archive_number("Series -.- Ch0000.cbz") == "0"
+    assert archive_matching.safe_folder("CON") == "_CON"
+    assert archive_matching.safe_existing_path(
+        r"N:\Series", "Series -.- Ch0001", [PureWindowsPath("N:/")],
+    ) == "series/series -.- ch0001.cbz"
+
+
+def test_archive_catalog_rechecks_an_omitted_previous_path(monkeypatch, tmp_path):
+    root = tmp_path / "archive"
+    title = root / "A title"
+    title.mkdir(parents=True)
+    chapter = title / "Chapter 1.cbz"
+    chapter.write_bytes(b"test archive")
+    previous = tmp_path / "previous.sqlite"
+    inventory.catalog_archives(root, previous)
+    scandir = inventory.os.scandir
+
+    @contextmanager
+    def incomplete_listing(path):
+        if path == title:
+            yield iter(())
+        else:
+            with scandir(path) as entries:
+                yield entries
+
+    monkeypatch.setattr(inventory.os, "scandir", incomplete_listing)
+    current = tmp_path / "current.sqlite"
+    counts = inventory.catalog_archives(root, current, previous)
+    assert counts["archive_count"] == 1
+    assert counts["paths_recovered_from_previous_inventory"] == 1
+    assert chapter.read_bytes() == b"test archive"

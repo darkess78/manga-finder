@@ -1,0 +1,394 @@
+import json
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from urllib.parse import parse_qs, urlsplit
+
+from ..chapters import analyze_chapter_coverage
+from ..matching import verified_title_keys
+from . import archive_matching as inventory
+
+
+ASURA = inventory.MODULES["Asura Scans"]
+DEX = inventory.MANGADEX
+WEBTOON = inventory.MODULES["Webtoons.com"]
+PREFERENCE = {
+    "WEBTOON": 0, "Asura Scans": 1, "MangaDex": 2, "FlameComics": 3,
+    "LHTranslation": 3, "GDScans": 3, "Weeb Central": 4, "MangaFire": 5,
+    "MangaDotNet": 6, "MangaHere": 7, "FanFox": 8, "MangaKatana": 9,
+    "MangaK": 10, "MangaNato": 11, "MangaKakalot": 12, "MangaGo": 13, "MangaHub": 14,
+}
+EPISODE = re.compile(r"(?:^|[^a-z])(?:episode|ep|chapter|ch)[ ._#-]*(\d+(?:[.,]\d+)?)\b", re.I)
+
+
+def valid_number(value):
+    try:
+        number = Decimal(str(value))
+        if number.is_finite() and 0 <= number < 1_000_000:
+            return format(number.normalize(), "f")
+    except (InvalidOperation, ValueError):
+        pass
+    return None
+
+
+def observed_number(module, chapter_link, chapter_title):
+    if module == WEBTOON:
+        params = parse_qs(urlsplit(chapter_link).query)
+        if params.get("episode_no"):
+            return valid_number(params["episode_no"][0])
+    matches = list(EPISODE.finditer(chapter_title))
+    if len(matches) == 1:
+        return valid_number(matches[0][1].replace(",", "."))
+    return valid_number(chapter_title)
+
+
+@dataclass(frozen=True)
+class Edition:
+    site: str
+    module: str
+    link: str
+    url: str
+
+
+@dataclass
+class Series:
+    title: str
+    aliases: set = field(default_factory=set)
+    authors: set = field(default_factory=set)
+    expected: set = field(default_factory=set)
+    backup_ids: set = field(default_factory=set)
+    sources: defaultdict = field(default_factory=lambda: defaultdict(dict))
+    statuses: dict = field(default_factory=dict)
+    direct_links: defaultdict = field(default_factory=lambda: defaultdict(set))
+    image_samples: dict = field(default_factory=dict)
+
+    def observe(self, edition, number, url):
+        if number is not None and url:
+            self.sources[edition].setdefault(number, url)
+
+
+def backup_series(backup_db, md_status):
+    series = {}
+    by_dex = {}
+    by_alias = defaultdict(set)
+    with inventory.read_db(backup_db) as db:
+        for row in db.execute("SELECT * FROM series WHERE favorite=1"):
+            title = row["custom_title"] or row["title"]
+            identity = inventory.title_key(title)
+            if not identity:
+                continue
+            entry = series.setdefault(identity, Series(title))
+            names = [title, row["title"]]
+            entry.backup_ids.add(row["id"])
+            if row["author"]:
+                entry.authors.add(row["author"])
+            for value, in db.execute("SELECT number FROM chapters WHERE series_id=?", (row["id"],)):
+                number = inventory.number_key(value)
+                if number is not None:
+                    entry.expected.add(number)
+            if row["source"] == "MangaDex":
+                ids = inventory.GUID.findall(row["url"])
+                if ids:
+                    guid = ids[0].lower()
+                    by_dex[guid] = identity
+                    names += md_status.get(guid, {}).get("titles", [])
+            for name in names:
+                for alias in verified_title_keys(name):
+                    entry.aliases.add(alias)
+                    by_alias[alias].add(identity)
+    return series, by_dex, by_alias
+
+
+def exact_identity(title, authors, series, by_alias):
+    matches = set().union(*(by_alias.get(alias, set()) for alias in verified_title_keys(title)))
+    if len(matches) == 1:
+        identity = next(iter(matches))
+        expected = {inventory.title_key(value) for value in series[identity].authors}
+        candidate = inventory.title_key(authors) if isinstance(authors, str) else ""
+        if candidate and expected and not any(x in candidate or candidate in x for x in expected if x):
+            return None
+        return identity
+    return None
+
+
+def add_asura(series, by_alias, asura, statuses):
+    for item in asura["series"]:
+        if item.get("type") and str(item["type"]).casefold() not in {"comic", "comics", "manhwa", "manga", "manhua"}:
+            continue
+        slug = item["slug"]
+        identity = exact_identity(item["title"], item["author"], series, by_alias)
+        if identity is None:
+            identity = inventory.title_key(item["title"])
+            if not identity or identity in series:
+                continue
+            series[identity] = Series(item["title"], aliases={identity})
+            by_alias[identity].add(identity)
+        entry = series[identity]
+        edition = Edition("Asura Scans", ASURA, f"comics/{slug}",
+                          f"https://asurascans.com/comics/{slug}")
+        status = statuses.get(slug, {})
+        entry.statuses[edition.url] = {
+            "site": edition.site, "label": status.get("site_status"),
+            "latest_upload_timestamp": status.get("site_latest_chapter_date"),
+        }
+        for row in item["chapters"]:
+            number = valid_number(row["number"])
+            if number is not None:
+                entry.expected.add(number)
+            if row["premium"] is False and row["pages"] and number is not None:
+                entry.observe(edition, number, row["url"])
+
+
+def add_mangadex(series, by_dex, by_alias, feeds, statuses):
+    for guid, chapters in feeds["series"].items():
+        status = statuses.get(guid, {})
+        identity = by_dex.get(guid)
+        if identity is None:
+            matches = set()
+            for name in status.get("titles", []):
+                matches.update(by_alias.get(inventory.title_key(name), ()))
+            if len(matches) != 1:
+                continue
+            identity = next(iter(matches))
+        entry = series[identity]
+        edition = Edition("MangaDex", DEX, f"/title/{guid}", f"https://mangadex.org/title/{guid}")
+        entry.statuses[edition.url] = {
+            "site": edition.site, "label": status.get("site_status"),
+            "catalog_record_updated": status.get("metadata_updated"),
+            "declared_final_chapter": status.get("declared_final_chapter"),
+        }
+        chapters = sorted(chapters, key=lambda row: (
+            not any("asura" in (group or "").casefold() for group in row.get("groups", [])),
+            row["id"],
+        ))
+        for row in chapters:
+            number = valid_number(row["number"])
+            if number is not None:
+                entry.expected.add(number)
+            if (row["language"] == "en" and row["pages"] and not row["external_url"]
+                    and number is not None):
+                entry.observe(edition, number, row["id"])
+            if number and row["external_url"] and urlsplit(row["external_url"]).scheme == "https":
+                entry.direct_links[number].add(row["external_url"])
+
+
+def add_observations(series, by_alias, probes):
+    cases = {}
+    for case in probes["cases"]:
+        module = case["module"]
+        cases[module, inventory.normalized_key(module, case["link"])] = case
+    for result in probes["results"]:
+        module = result["module"]
+        case = cases.get((module, inventory.normalized_key(module, result["link"])))
+        if case is None or not result["title"] or result["result"] not in ("0", "true"):
+            continue
+        wanted = case["wanted_key"]
+        reported = exact_identity(result["title"], result["author"], series, by_alias)
+        if reported != wanted or wanted not in series:
+            continue
+        entry = series[wanted]
+        edition = Edition(case["site"], module, case["link"], case["url"])
+        entry.statuses[edition.url] = {"site": edition.site, "label": result.get("site_status")}
+        for chapter, title in result["chapters"]:
+            number = observed_number(module, chapter, title)
+            if number is not None:
+                entry.expected.add(number)
+                entry.observe(edition, number, chapter)
+
+
+def display_ranges(numbers):
+    ints = sorted(int(x) for x in numbers if "." not in x)
+    decimals = sorted((x for x in numbers if "." in x), key=Decimal)
+    runs = []
+    for i in ints:
+        if runs and i == runs[-1][1] + 1:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    return [str(a) if a == b else f"{a}–{b}" for a, b in runs] + decimals
+
+
+def canonical_label(label):
+    value = inventory.title_key(label or "")
+    return {
+        "ongoing": "ongoing", "releasing": "ongoing", "serializing": "ongoing",
+        "complete": "completed", "completed": "completed", "finished": "completed",
+        "hiatus": "hiatus", "onhiatus": "hiatus", "cancelled": "cancelled", "canceled": "cancelled",
+    }.get(value)
+
+
+def construct_plan(series, catalog, archive_db, snapshot, historical_roots, other_archive_root):
+    paths, by_title, uncertain = inventory.read_archive_paths(archive_db, snapshot, other_archive_root)
+    aliases, pending, confirmed, corrections, recorded = inventory.existing_fmd(paths, snapshot, historical_roots)
+    results = []
+    new_tasks = []
+    filenames = {}
+    totals = Counter()
+    choices = Counter()
+    for identity, entry in sorted(series.items(), key=lambda pair: pair[1].title.casefold()):
+        folder = inventory.safe_folder(entry.title)
+        site_order = sorted(entry.sources, key=lambda edition: (
+            PREFERENCE.get(edition.site, 99), -len(entry.sources[edition]), edition.link,
+        ))
+        alias_keys = set(entry.aliases)
+        for edition in site_order:
+            alias_keys |= aliases[edition.module, inventory.normalized_key(edition.module, edition.link)]
+        archive_chapters = set().union(*(by_title.get(alias, set()) for alias in alias_keys))
+        picks = defaultdict(list)
+        staged = defaultdict(list)
+        reasons = Counter()
+        pending_lookup = {
+            (edition, number): (edition.module, inventory.normalized_key(edition.module, edition.link),
+                                inventory.normalized_key(edition.module, chapter, chapter=True))
+            for edition, chapters in entry.sources.items() for number, chapter in chapters.items()
+        }
+        unresolved = []
+        cover = [
+            {"site": edition.site, "url": edition.url,
+             "count": len(entry.sources[edition]), "furthest": max(entry.sources[edition], key=Decimal),
+             "chapter_ranges": display_ranges(entry.sources[edition]),
+             "largest_gap": analyze_chapter_coverage([float(n) for n in entry.sources[edition]]).largest_gap}
+            for edition in site_order if entry.sources[edition]
+        ]
+        for number in sorted(entry.expected, key=Decimal):
+            choices_for_number = [edition for edition in site_order if number in entry.sources[edition]]
+            if not choices_for_number:
+                unresolved.append(number)
+                reasons["no_live_source"] += 1
+                continue
+            sampled_site = entry.image_samples.get(number, {}).get("higher_resolution_source")
+            edition = next((row for row in choices_for_number if row.site == sampled_site),
+                           choices_for_number[0])
+            picks[edition].append(number)
+            if any(pending_lookup[e, number] in confirmed for e in choices_for_number):
+                reasons["verified_archive"] += 1
+            elif any(pending_lookup[e, number] in pending for e in choices_for_number):
+                reasons["already_in_fmd_queue"] += 1
+            elif number in archive_chapters or None in archive_chapters or alias_keys & uncertain:
+                reasons["possible_archive_match"] += 1
+            elif (not folder or filenames.get(folder.casefold(), identity) != identity):
+                reasons["needs_title_review"] += 1
+            else:
+                filenames[folder.casefold()] = identity
+                whole, _, decimal = number.partition(".")
+                suffix = whole.zfill(4) + (("." + decimal) if decimal else "")
+                staged[edition].append([entry.sources[edition][number], f"{folder} -.- Ch{suffix}"])
+                choices[edition.site] += 1
+                reasons["paused"] += 1
+        for edition, chapters in staged.items():
+            new_tasks.append(dict(module=edition.module, link=edition.link, title=entry.title,
+                                  folder=folder, chapters=chapters, source=edition.site))
+        candidates = []
+        if unresolved or not cover:
+            by_site = {item["site"] for item in cover}
+            mapped = {}
+            for key in alias_keys | {identity}:
+                for candidate in catalog["matches"].get(key, []):
+                    if candidate["site"] not in by_site and candidate["author_match"] is not False:
+                        mapped[candidate["url"]] = candidate
+            candidates = list(mapped.values())
+        public_labels = {
+            label for evidence in entry.statuses.values()
+            if (label := canonical_label(evidence.get("label")))
+        }
+        highest = max((number for chapters in entry.sources.values() for number in chapters), key=Decimal, default=None)
+        results.append({
+            "title": entry.title, "backup_favorite": bool(entry.backup_ids),
+            "expected_number_count": len(entry.expected), "observed_coverage": cover,
+            "preferred_source_ranges": [
+                {"site": edition.site, "url": edition.url, "chapters": display_ranges(numbers)}
+                for edition, numbers in picks.items()
+            ],
+            "chapters_without_live_coverage": display_ranges(unresolved),
+            "direct_external_links_for_gaps": {
+                number: sorted(entry.direct_links[number])
+                for number in unresolved if number in entry.direct_links
+            },
+            "same_chapter_image_samples": list(entry.image_samples.values()),
+            "catalog_sites_to_check": candidates, "source_labels": list(entry.statuses.values()),
+            "source_labels_conflict": len(public_labels) > 1,
+            "observed_number_above_declared_final_chapter": bool(highest and any(
+                (number := valid_number(evidence.get("declared_final_chapter"))) is not None
+                and Decimal(highest) > Decimal(number) for evidence in entry.statuses.values()
+            )),
+            "publication_status": "Not confirmed by a publisher or creator",
+            "counts": dict(reasons),
+        })
+        totals.update(reasons)
+    plan = {
+        "new_tasks": new_tasks, "existing_tasks": corrections,
+        "known_archives": [
+            {"module": module, "link": link, "chapters": sorted(chapters)}
+            for (module, link), chapters in sorted(recorded.items())
+        ],
+    }
+    return plan, results, {
+        "titles": len(results),
+        "titles_with_live_coverage": sum(bool(row["observed_coverage"]) for row in results),
+        "titles_with_multiple_live_sources": sum(len(row["observed_coverage"]) > 1 for row in results),
+        "titles_with_additional_catalog_leads": sum(bool(row["catalog_sites_to_check"]) for row in results),
+        "titles_with_direct_external_links_for_gaps": sum(
+            bool(row["direct_external_links_for_gaps"]) for row in results
+        ),
+        "titles_with_conflicting_source_labels": sum(row["source_labels_conflict"] for row in results),
+        "paused_tasks": len(new_tasks), "chapters": dict(totals),
+        "paused_chapters_by_source": dict(choices),
+    }
+
+
+def read_evidence(directory, pattern):
+    for path in sorted(directory.glob(pattern)):
+        yield json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_roots,
+                 other_archive_root=None):
+    status_dex = {}
+    status_asura = {}
+    for document in read_evidence(evidence, "site-status*.json"):
+        status_dex.update(document.get("mangadex", {}))
+        status_asura.update(document.get("asura", {}))
+    feeds = {}
+    for document in read_evidence(evidence, "mangadex*-live.json"):
+        feeds.update(document.get("series", {}))
+    asura = next(read_evidence(evidence, "asura-live.json"), {"series": []})
+    catalog = next(read_evidence(evidence, "alternate-catalog-matches.json"), {"matches": {}})
+    probe_evidence = {"cases": [], "results": []}
+    for document in read_evidence(evidence, "fmd2-live-observations*.json"):
+        probe_evidence["cases"].extend(document.get("cases", ()))
+        probe_evidence["results"].extend(document.get("results", ()))
+    series, dex_ids, aliases = backup_series(backup_db, status_dex)
+    add_asura(series, aliases, asura, status_asura)
+    for title_key, matches in catalog["matches"].items():
+        keys = aliases.get(title_key, ())
+        if len(keys) != 1:
+            continue
+        candidates = {
+            guid.lower()
+            for item in matches if item["module"] == DEX and item["author_match"] is not False
+            for guid in inventory.GUID.findall(item["link"])
+        }
+        if len(candidates) == 1:
+            dex_ids.setdefault(next(iter(candidates)), next(iter(keys)))
+    add_mangadex(series, dex_ids, aliases, {"series": feeds}, status_dex)
+    add_observations(series, aliases, probe_evidence)
+    for samples in read_evidence(evidence, "same-chapter-quality*.json"):
+        for sample in samples:
+            identity = exact_identity(sample["title"], None, series, aliases)
+            number = valid_number(sample["number"])
+            if identity is not None and number is not None:
+                series[identity].image_samples[number] = sample
+    plan, report, summary = construct_plan(
+        series, catalog, archive_db, snapshot, historical_roots, other_archive_root
+    )
+    summary["indexed_mangadex_feeds"] = len(feeds)
+    summary["indexed_asura_series"] = len(asura["series"])
+    summary["recorded_fmd2_probes"] = len(probe_evidence["results"])
+    output.mkdir(parents=True, exist_ok=True)
+    for name, document in (
+        ("paused-fmd2-queue.json", plan), ("source-coverage.json", report),
+        ("source-coverage-summary.json", summary),
+    ):
+        (output / name).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    return summary

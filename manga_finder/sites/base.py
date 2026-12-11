@@ -16,6 +16,7 @@ class SiteAdapter(ABC):
     name = "Site"
     base_url = ""
     search_url = ""
+    minimum_match_confidence = 55.0
 
     def __init__(self, delay_seconds: float = 0.5) -> None:
         self.delay_seconds = max(float(delay_seconds), 0.0)
@@ -181,10 +182,12 @@ class SiteAdapter(ABC):
             text = element.get_text(" ", strip=True)
             href = element.get("href", "") if getattr(element, "name", "") == "a" else ""
             raw = f"{text} {href}".strip()
-            lower = raw.lower()
             if not raw:
                 continue
-            if not any(token in lower for token in ("chapter", "chap", "episode", "mag version", "version", "/chapter", "ch-")):
+            if not re.search(
+                r"(?i)\b(?:chapter|chap(?:ter)?|ch|episode|ep|mag(?:azine)? version|version)\b|/chapter|/c\d|ch-",
+                raw,
+            ):
                 continue
             numbers.update(self._extract_chapter_numbers_from_text(raw))
         return sorted(numbers)
@@ -205,25 +208,37 @@ class SiteAdapter(ABC):
             titles.append(str(extra_titles))
         return [title for title in titles if title]
 
+    def _enrich_candidate(self, entry: MangaInput, candidate: SeriesMatch) -> SeriesMatch:
+        scores = [score_title_match(entry, candidate_title) for candidate_title in self._candidate_titles(candidate)]
+        confidence = max(scores or [0.0])
+        return SeriesMatch(
+            site=self.name,
+            matched_title=candidate.matched_title,
+            url=candidate.url,
+            confidence=round(confidence, 2),
+            notes=candidate.notes,
+            metadata=dict(candidate.metadata),
+        )
+
     def _scored_candidates(self, entry: MangaInput) -> list[SeriesMatch]:
         variants = title_search_variants(entry.title) or [entry.title]
         deduped: dict[str, SeriesMatch] = {}
-        for query in variants:
+
+        def record_candidates(query: str) -> None:
             for candidate in self.search(query, entry):
-                scores = [score_title_match(entry, candidate_title) for candidate_title in self._candidate_titles(candidate)]
-                confidence = max(scores or [0.0])
-                enriched = SeriesMatch(
-                    site=self.name,
-                    matched_title=candidate.matched_title,
-                    url=candidate.url,
-                    confidence=round(confidence, 2),
-                    notes=candidate.notes,
-                    metadata=dict(candidate.metadata),
-                )
+                enriched = self._enrich_candidate(entry, candidate)
                 key = enriched.url or enriched.matched_title.lower()
                 current = deduped.get(key)
                 if current is None or enriched.confidence > current.confidence:
                     deduped[key] = enriched
+
+        record_candidates(variants[0])
+        if not deduped:
+            for query in variants[1:]:
+                record_candidates(query)
+                if any(match.confidence >= 95.0 for match in deduped.values()):
+                    break
+
         return sorted(deduped.values(), key=lambda match: match.confidence, reverse=True)
 
     def _confidence_label(self, score: float) -> str:
@@ -244,6 +259,9 @@ class SiteAdapter(ABC):
         notes: Iterable[str] = (),
     ) -> ChapterScanResult:
         if match is None:
+            note_parts = [part for part in notes if part]
+            if not note_parts:
+                note_parts.append("no plausible title match found")
             return ChapterScanResult(
                 input_title=entry.title,
                 input_author=entry.author,
@@ -252,7 +270,7 @@ class SiteAdapter(ABC):
                 confidence_label="suspect_match",
                 coverage_status="no_match",
                 suspect_match=True,
-                notes="no plausible title match found",
+                notes="; ".join(dict.fromkeys(note_parts)),
             )
 
         cleaned_chapters = clean_chapter_numbers(list(chapter_numbers))
@@ -272,6 +290,10 @@ class SiteAdapter(ABC):
             )
             if analysis.decimal_count:
                 note_parts.append(f"{analysis.decimal_count} decimal/special-style labels also present")
+            if analysis.decimal_heavy:
+                note_parts.append("decimal/special chapter labels are common; gap inference is conservative")
+
+            tiny_early_sample = analysis.implied_integer_count < 5 and analysis.max_chapter <= 5
 
             if analysis.split_chapter_heavy:
                 coverage_status = "split_chapter_coverage"
@@ -279,22 +301,41 @@ class SiteAdapter(ABC):
             elif analysis.starts_late:
                 coverage_status = "partial_coverage"
                 note_parts.append(f"visible sequence starts late at chapter {analysis.min_chapter}")
+            elif tiny_early_sample:
+                coverage_status = "partial_coverage"
+                note_parts.append("very small early chapter sample; overall coverage unclear")
+            elif analysis.fragmented_archive:
+                coverage_status = "fragmented_archive"
+                contiguous_end = analysis.min_chapter + analysis.contiguous_prefix_count - 1
+                note_parts.append(
+                    f"discontinuous archive: contiguous run through chapter {contiguous_end}, then a later {analysis.largest_gap}-chapter gap"
+                )
             elif analysis.span >= 25 and analysis.coverage_ratio < 0.35:
                 coverage_status = "sparse_coverage"
-            elif analysis.coverage_ratio >= 0.9:
+            elif analysis.coverage_ratio >= 0.9 and analysis.integer_count >= 10 and analysis.max_chapter >= 10:
                 coverage_status = "dense_coverage"
             elif analysis.coverage_ratio >= 0.6:
                 coverage_status = "moderate_coverage"
             else:
                 coverage_status = "partial_coverage"
 
-            can_infer_gaps = not suspect_match and coverage_status in {"dense_coverage", "moderate_coverage"}
+            can_infer_gaps = (
+                not suspect_match
+                and coverage_status in {"dense_coverage", "moderate_coverage"}
+                and not analysis.decimal_heavy
+                and not analysis.fragmented_archive
+            )
             if can_infer_gaps:
                 missing_chapters = find_missing_integer_chapters(cleaned_chapters)
                 if missing_chapters:
                     note_parts.append(f"{len(missing_chapters)} integer gap(s) inferred")
-            elif coverage_status in {"partial_coverage", "sparse_coverage"}:
-                note_parts.append("missing-chapter inference suppressed due to partial coverage")
+            elif coverage_status in {"partial_coverage", "sparse_coverage", "fragmented_archive"} or analysis.decimal_heavy:
+                if coverage_status == "fragmented_archive":
+                    note_parts.append("missing-chapter inference suppressed due to fragmented archive")
+                elif analysis.decimal_heavy and coverage_status not in {"partial_coverage", "sparse_coverage"}:
+                    note_parts.append("missing-chapter inference suppressed due to decimal-heavy numbering")
+                else:
+                    note_parts.append("missing-chapter inference suppressed due to partial coverage")
         else:
             note_parts.append("no numeric chapters found")
 
@@ -320,6 +361,15 @@ class SiteAdapter(ABC):
             if not candidates:
                 return self._build_result(entry, None)
             best = candidates[0]
+            if best.confidence < self.minimum_match_confidence:
+                return self._build_result(
+                    entry,
+                    None,
+                    notes=(
+                        f"best candidate below confidence floor "
+                        f"({best.confidence:.2f} < {self.minimum_match_confidence:.2f}): {best.matched_title}",
+                    ),
+                )
             chapters = self.get_chapter_numbers(best, entry)
             return self._build_result(entry, best, chapters)
         except Exception as exc:

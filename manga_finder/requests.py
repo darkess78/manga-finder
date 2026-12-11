@@ -64,6 +64,13 @@ def _request(
                 charset = response.headers.get_content_charset() or "utf-8"
                 return response.read().decode(charset, errors="replace")
         except HTTPError as exc:
+            if 500 <= exc.code <= 599:
+                logging.getLogger(__name__).warning("Transient HTTP error %s for %s", exc.code, request_url)
+                if attempt == 2:
+                    raise RuntimeError(f"Failed to {method.upper()} {request_url!r}: HTTP {exc.code}") from exc
+                time.sleep(backoff)
+                backoff *= 2
+                continue
             logging.getLogger(__name__).warning("HTTP error %s for %s", exc.code, request_url)
             return ""
         except URLError as exc:

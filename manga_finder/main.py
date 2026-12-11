@@ -6,9 +6,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .input import read_mihon_csv
+from .library.cli import add_parser as add_library_parser, run as run_library
+from .links import write_links_txt
 from .models import MangaInput
 from .output import ResultCsvWriter, write_results_csv
 from .search import scan_titles, scan_titles_iter
+from .subset import FULL_COVERAGE_STATUSES, write_subset_csv
 
 
 @dataclass(slots=True)
@@ -50,9 +53,43 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument("--offset", type=int, default=0, help="Skip this many input rows before scanning")
     scan_parser.add_argument("--chunk-size", type=int, default=None, help="Only scan this many rows from the starting offset")
     scan_parser.add_argument("--delay", type=float, default=0.5, help="Delay between requests per site in seconds")
+    scan_parser.add_argument("--workers", type=int, default=1, help="Parallel site scans per title")
     scan_parser.add_argument("--flush-every", type=int, default=1, help="Flush output every N input rows")
     scan_parser.add_argument("--checkpoint-file", type=Path, default=None, help="JSON checkpoint path for resumable scans")
     scan_parser.add_argument("--resume", action="store_true", help="Resume from the checkpoint file and append to output")
+
+    subset_parser = sub.add_parser("subset", help="Reduce a full scan CSV to one selected row per title")
+    subset_parser.add_argument("--input", required=True, type=Path, help="Input scan CSV path")
+    subset_parser.add_argument("--output", required=True, type=Path, help="Output subset CSV path")
+    subset_parser.add_argument(
+        "--strategy",
+        choices=["trusted", "coverage", "match"],
+        default="trusted",
+        help="How to define the one kept row per title",
+    )
+    subset_parser.add_argument(
+        "--keep-coverage-status",
+        action="append",
+        default=[],
+        help="Only keep selected rows with these coverage status values",
+    )
+    subset_parser.add_argument(
+        "--only-full-coverage",
+        action="store_true",
+        help="Only keep dense_coverage and moderate_coverage rows",
+    )
+    subset_parser.add_argument(
+        "--require-trusted",
+        action="store_true",
+        help="Drop rows whose selected result is suspect or unmatched",
+    )
+
+    links_parser = sub.add_parser("links", help="Export one link per line from a scan or subset CSV")
+    links_parser.add_argument("--input", required=True, type=Path, help="Input scan/subset CSV path")
+    links_parser.add_argument("--output", required=True, type=Path, help="Output text file path")
+    links_parser.add_argument("--column", default="matched_url", help="CSV column to export from")
+    links_parser.add_argument("--dedupe", action="store_true", help="Drop duplicate links while preserving first-seen order")
+    add_library_parser(sub)
     return parser
 
 
@@ -99,6 +136,7 @@ def run_streaming_scan(args: argparse.Namespace) -> None:
             selected_entries,
             site_names=args.site or None,
             delay_seconds=args.delay,
+            site_workers=args.workers,
         ):
             for result in entry_results:
                 writer.write_result(result, flush=False)
@@ -133,6 +171,8 @@ def main() -> None:
 
     try:
         if args.command == "scan":
+            if args.workers < 1:
+                raise SystemExit("--workers must be >= 1")
             if args.checkpoint_file is not None or args.offset or args.chunk_size is not None or args.resume or args.flush_every != 1:
                 run_streaming_scan(args)
                 return
@@ -140,9 +180,31 @@ def main() -> None:
             entries = read_mihon_csv(args.input)
             if args.limit is not None:
                 entries = entries[: args.limit]
-            results = scan_titles(entries, site_names=args.site or None, delay_seconds=args.delay)
+            results = scan_titles(
+                entries,
+                site_names=args.site or None,
+                delay_seconds=args.delay,
+                site_workers=args.workers,
+            )
             write_results_csv(args.output, results)
             print(f"Wrote {len(results)} rows to {args.output}")
+        elif args.command == "subset":
+            keep_coverage_statuses = set(args.keep_coverage_status)
+            if args.only_full_coverage:
+                keep_coverage_statuses.update(FULL_COVERAGE_STATUSES)
+            written = write_subset_csv(
+                args.input,
+                args.output,
+                args.strategy,
+                keep_coverage_statuses=keep_coverage_statuses or None,
+                require_trusted=args.require_trusted,
+            )
+            print(f"Wrote {written} subset rows to {args.output}")
+        elif args.command == "links":
+            written = write_links_txt(args.input, args.output, column=args.column, dedupe=args.dedupe)
+            print(f"Wrote {written} links to {args.output}")
+        elif args.command == "library":
+            run_library(args)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 

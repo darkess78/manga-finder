@@ -18,6 +18,16 @@ class ChapterTests(unittest.TestCase):
         missing = find_missing_integer_chapters([1.0, 2.1, 2.2, 3.1, 3.2, 4.1, 4.2, 5.1])
         self.assertEqual(missing, [])
 
+    def test_fragmented_archive_is_detected(self) -> None:
+        analysis = analyze_chapter_coverage([*range(1, 62), 182, 187])
+        self.assertTrue(analysis.fragmented_archive)
+        self.assertEqual(analysis.contiguous_prefix_count, 61)
+        self.assertEqual(analysis.largest_gap, 120)
+
+    def test_fragmented_archive_does_not_infer_missing_whole_numbers(self) -> None:
+        missing = find_missing_integer_chapters([*range(1, 62), 182, 187])
+        self.assertEqual(missing, [])
+
 
 if __name__ == "__main__":
     unittest.main()

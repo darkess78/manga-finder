@@ -89,6 +89,32 @@ def _canonical_title_forms(text: str) -> set[str]:
     return forms
 
 
+def exact_title_key(text: str) -> str:
+    """Key for an exact title match, preserving letters outside the Latin alphabet."""
+    normalized = unicodedata.normalize("NFKC", text or "").casefold()
+    return "".join(character for character in normalized if character.isalnum())
+
+
+def verified_title_keys(text: str) -> set[str]:
+    """Exact spellings and aliases maintained in the project's title table."""
+    key = exact_title_key(text)
+    keys = {key} if key else set()
+    for group in _TITLE_ALIAS_GROUPS:
+        aliases = {exact_title_key(title) for title in group}
+        if key in aliases:
+            keys.update(aliases)
+    return keys
+
+
+def _search_safe_variant(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace("&", " and ")
+    text = re.sub(r"[^A-Za-z0-9]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
 def title_search_variants(title: str) -> list[str]:
     raw = (title or "").strip()
     if not raw:
@@ -102,10 +128,18 @@ def title_search_variants(title: str) -> list[str]:
     if simplified and simplified not in variants:
         variants.append(simplified)
 
-    for splitter in [':', '~', ',']:
-        head = raw.split(splitter, 1)[0].strip()
-        if head and head not in variants:
-            variants.append(head)
+    parenthetical_stripped = re.sub(r"\s*\([^)]*\)", " ", raw)
+    parenthetical_stripped = re.sub(r"\s+", " ", parenthetical_stripped).strip()
+    if parenthetical_stripped and parenthetical_stripped not in variants:
+        variants.append(parenthetical_stripped)
+
+    for segment in _title_segments(raw)[1:]:
+        if segment and segment not in variants:
+            variants.append(segment)
+
+    search_safe = _search_safe_variant(raw)
+    if search_safe and search_safe.lower() not in {variant.lower() for variant in variants}:
+        variants.append(search_safe)
 
     for form in sorted(_canonical_title_forms(raw)):
         pretty = " ".join(part.capitalize() if part not in {"no", "wa"} else part for part in form.split())
@@ -163,9 +197,9 @@ def _title_segments(text: str) -> list[str]:
         return []
     segments = [text]
     for splitter in [':', '~', ',']:
-        head = text.split(splitter, 1)[0].strip()
-        if head and head not in segments:
-            segments.append(head)
+        for part in (segment.strip() for segment in text.split(splitter)):
+            if part and part not in segments:
+                segments.append(part)
     return segments
 
 

@@ -14,7 +14,42 @@ Current stable pieces:
 - Chapter coverage and gap heuristics
 - Confidence and coverage labeling
 - Streaming CSV output with checkpoint/resume support
-- Adapters for MangaDex, WeebDex, MangaHere, and MangaBuddy
+- Adapters for MangaDex, WeebDex, AsuraScans, LHTranslation, GDScans, RizzFables, Webtoons, FlameComics, HariManga, MangaHere, and MangaBuddy
+
+## Archive-aware library planning
+
+`manga-finder library` can index a TachiyomiSY or Mihon backup and a read-only archive
+directory, compare public chapter lists, and prepare a paused Free Manga Downloader 2
+queue. It selects sources for individual chapters, so an earlier run and a later
+continuation can come from different sites. Existing archives, likely archive matches,
+and unverified chapters stay out of the new queue.
+
+```text
+python -m manga_finder library backup library.tachibk evidence/library.sqlite
+python -m manga_finder library archives /media/manga evidence/archives.sqlite
+python -m manga_finder library catalog asura evidence/asura-live.json
+python -m manga_finder library catalog mangadex evidence/mangadex-live.json --backup-index evidence/library.sqlite
+python -m manga_finder library status manga-ids.txt evidence/site-status-evidence.json
+python -m manga_finder library plan --backup-index evidence/library.sqlite --archive-index evidence/archives.sqlite --fmd2-snapshot evidence/fmd2-snapshot --evidence evidence --output output
+```
+
+The FMD2 snapshot contains read-only copies of `favorites.db`, `downloads.db`, and,
+optionally, a `streampc-files.json` array of relative archive paths. Supply
+`--historical-root` for every old FMD2 download root used by the archive inventory
+and `--other-archive-root` to check a secondary local library.
+
+`discover` provides title matches from FMD2's local or published catalogs.
+`select-probes`, `prepare-probes`, and `capture-probes` allow a separate FMD2
+profile to verify which chapters those adapters can list. `source-coverage.json`
+records the furthest observed chapter, the actual ranges, chapter gaps, direct links
+where available, and alternate sites whose listings still need checking. Site labels
+like completed or hiatus are reported independently of chapter coverage. The optional
+`quality` command compares public image samples and requires the `quality` extra.
+
+`library queue` verifies an update on database copies by default. To apply it,
+close FMD2, point `--userdata` at its data directory, and pass `--apply`.
+The command backs up the databases before replacing them. The imported tasks
+start in the Stopped state.
 
 ## Output
 
@@ -34,7 +69,12 @@ The main `scan` command writes one CSV row per input title per site with:
 - `min_chapter`
 - `max_chapter`
 - `missing_chapters`
+- `best_match_*`
+- `best_coverage_*`
+- `best_trusted_*`
 - `notes`
+
+Common `coverage_status` values include `dense_coverage`, `moderate_coverage`, `partial_coverage`, `fragmented_archive`, `sparse_coverage`, `split_chapter_coverage`, `no_chapters`, and `no_match`.
 
 ## Installation
 
@@ -58,7 +98,8 @@ Basic scan:
 ```bash
 python3 -m manga_finder scan \
   --input "/path/to/mihon_library.csv" \
-  --output "/path/to/manga_site_scan.csv"
+  --output "/path/to/manga_site_scan.csv" \
+  --workers 4
 ```
 
 Installed entrypoint:
@@ -67,6 +108,34 @@ Installed entrypoint:
 manga-finder scan \
   --input "/path/to/mihon_library.csv" \
   --output "/path/to/manga_site_scan.csv"
+```
+
+Create a one-row-per-title subset from a full scan CSV:
+
+```bash
+manga-finder subset \
+  --input "/path/to/manga_site_scan_full.csv" \
+  --output "/path/to/manga_site_scan_best.csv" \
+  --strategy trusted
+```
+
+Keep only full-coverage rows from that subset:
+
+```bash
+manga-finder subset \
+  --input "/path/to/manga_site_scan_full.csv" \
+  --output "/path/to/manga_site_scan_best_full_only.csv" \
+  --strategy trusted \
+  --only-full-coverage \
+  --require-trusted
+```
+
+Export links from a scan or subset CSV into a newline-delimited text file:
+
+```bash
+manga-finder links \
+  --input "/path/to/manga_site_scan_best.csv" \
+  --output "/path/to/manga_links.txt"
 ```
 
 Resumable full-library run:
@@ -92,6 +161,14 @@ manga-finder scan \
   --resume
 ```
 
+Useful scan options:
+
+- `--delay 0.25` sets a per-site request delay in seconds
+- `--workers 4` scans multiple sites in parallel for each title while preserving grouped CSV output
+- `subset --strategy trusted|coverage|match` reduces a full scan CSV to one selected row per title
+- `subset --only-full-coverage --require-trusted` drops partial/suspect rows and keeps only dense or moderate coverage
+- `links --column matched_url [--dedupe]` exports one CSV column into a `.txt` file with one value per line
+
 Chunk a large library into deterministic slices:
 
 ```bash
@@ -109,6 +186,8 @@ manga-finder scan \
   --input "/path/to/mihon_library.csv" \
   --output "/path/to/manga_site_scan_mangadex_only.csv" \
   --site MangaDex \
+  --site AsuraScans \
+  --site Webtoons \
   --site MangaBuddy
 ```
 
@@ -156,6 +235,7 @@ python3 benchmark_library.py \
 
 - Live adapters depend on third-party site structure and may break when markup or hidden endpoints change.
 - There is no anti-bot or browser automation layer here. Sites that require JS execution or strict bot mitigation will remain unreliable.
+- Some WordPress/Madara-style sites expose series pages but not a public numeric chapter list. Those adapters can still return a valid title match with `no_chapters`.
 - Coverage heuristics are intentionally conservative. The tool prefers suppressing questionable missing-chapter claims over overconfident output.
 - Some older notes in this repo describe adapter behavior discovered during manual probing; the code is the source of truth.
 

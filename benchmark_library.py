@@ -10,6 +10,7 @@ from manga_finder.search import scan_titles
 
 INTERESTING_COVERAGE = {
     "partial_coverage",
+    "fragmented_archive",
     "sparse_coverage",
     "split_chapter_coverage",
     "no_chapters",
