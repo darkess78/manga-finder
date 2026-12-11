@@ -31,6 +31,7 @@ def add_parser(subparsers):
     fetch = actions.add_parser("catalog", help="Fetch public chapter listings")
     fetch.add_argument("source", choices=("asura", "mangadex"))
     fetch.add_argument("output", type=Path)
+    fetch.add_argument("--previous", type=Path, help="Reuse unchanged Asura chapter lists from a recent snapshot")
     dex_input = fetch.add_mutually_exclusive_group()
     dex_input.add_argument("--ids", type=Path, help="MangaDex title IDs, one per line")
     dex_input.add_argument("--backup-index", type=Path, help="Use MangaDex favorites from the backup index")
@@ -148,7 +149,9 @@ def run(args):
         print(json.dumps(archive_metadata.resolve_archive_chapters(args.index, args.archive_root)))
     elif action == "catalog":
         if args.source == "asura":
-            catalogs.fetch_asura(args.output)
+            catalogs.fetch_asura(args.output, args.previous)
+        elif args.previous is not None:
+            raise ValueError("--previous is only available for the Asura catalog")
         elif args.ids:
             catalogs.fetch_mangadex(args.output, args.ids.read_text(encoding="utf-8-sig").split())
         elif args.backup_index:

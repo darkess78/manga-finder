@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 ASURA_API = "https://api.asurascans.com/api/series"
 MANGADEX_API = "https://api.mangadex.org"
 HEADERS = {"User-Agent": "Personal manga library coverage check", "Accept": "application/json"}
+ASURA_CHAPTER_CACHE_MAX_AGE = timedelta(hours=12)
 
 
 class CatalogClient:
@@ -46,8 +47,38 @@ def save(path, items):
     os.replace(staged, path)
 
 
-def fetch_asura(out):
+def asura_revision(series):
+    latest = series.get("latest_chapters")
+    if not series.get("updated_at") or not isinstance(latest, list):
+        return None
+    chapter_fields = ("id", "number", "title", "page_count", "is_premium", "early_access_until", "published_at")
+    return {
+        "updated_at": series["updated_at"],
+        "last_chapter_at": series.get("last_chapter_at"),
+        "chapter_count": series.get("chapter_count"),
+        "latest": [{field: chapter.get(field) for field in chapter_fields} for chapter in latest],
+    }
+
+
+def recent_asura_chapters(previous, revision, now):
+    if not previous or revision is None or previous.get("index_revision") != revision:
+        return False
+    if not isinstance(previous.get("chapters"), list):
+        return False
+    try:
+        checked = datetime.fromisoformat(previous["chapters_checked_at"])
+        age = now - checked
+    except (KeyError, TypeError, ValueError):
+        return False
+    return timedelta() <= age < ASURA_CHAPTER_CACHE_MAX_AGE
+
+
+def fetch_asura(out, previous=None):
     client = CatalogClient(0.55)
+    previous_rows = {}
+    if previous is not None:
+        snapshot = json.loads(previous.read_text(encoding="utf-8-sig"))
+        previous_rows = {row["slug"]: row for row in snapshot["series"]}
     listings = {}
     offset = 0
     while True:
@@ -63,27 +94,39 @@ def fetch_asura(out):
     print(f"Asura initially listed {len(listings)} series.", flush=True)
     rows = []
     errors = []
+    reused = 0
     for index, (slug, result) in enumerate(listings.items(), start=1):
         try:
-            remote = client.get(f"{ASURA_API}/{slug}/chapters")["data"]
-            chapters = [
-                {"number": ch["number"], "title": ch.get("title"), "pages": ch.get("page_count"),
-                 "premium": ch.get("is_premium"), "url": f"{slug}/chapters/{ch['number']}"}
-                for ch in remote
-            ]
+            revision = asura_revision(result)
+            previous_row = previous_rows.get(slug)
+            if recent_asura_chapters(previous_row, revision, datetime.now(timezone.utc)):
+                chapters = previous_row["chapters"]
+                checked = previous_row["chapters_checked_at"]
+                reused += 1
+            else:
+                remote = client.get(f"{ASURA_API}/{slug}/chapters")["data"]
+                chapters = [
+                    {"number": ch["number"], "title": ch.get("title"), "pages": ch.get("page_count"),
+                     "premium": ch.get("is_premium"), "url": f"{slug}/chapters/{ch['number']}"}
+                    for ch in remote
+                ]
+                checked = datetime.now(timezone.utc).isoformat()
             rows.append({
                 "slug": slug, "title": result["title"], "author": result.get("author"),
                 "artist": result.get("artist"), "type": result.get("type"),
                 "site_url": result.get("public_url"), "cover": result.get("cover"),
                 "listed_chapters": result.get("chapter_count"), "chapters": chapters,
+                "index_revision": revision, "chapters_checked_at": checked,
             })
         except (OSError, ValueError, KeyError) as error:
             errors.append({"slug": slug, "reason": type(error).__name__,
                            "code": getattr(error, "code", None)})
         if index % 25 == 0:
-            print(f"Asura chapter lists checked {index}/{len(listings)}.", flush=True)
-    save(out, {"checked_at": datetime.now(timezone.utc).isoformat(), "series": rows, "errors": errors})
-    print(f"Saved {len(rows)} Asura chapter lists. Requests that failed: {len(errors)}.", flush=True)
+            print(f"Asura titles processed {index}/{len(listings)}.", flush=True)
+    save(out, {"checked_at": datetime.now(timezone.utc).isoformat(), "series": rows, "errors": errors,
+               "reused_chapter_lists": reused})
+    print(f"Saved {len(rows)} Asura chapter lists, including {reused} unchanged lists. "
+          f"Requests that failed: {len(errors)}.", flush=True)
 
 
 def fetch_mangadex(out, ids):

@@ -33,6 +33,12 @@ python -m manga_finder library status manga-ids.txt evidence/site-status-evidenc
 python -m manga_finder library plan --backup-index evidence/library.sqlite --archive-index evidence/archives.sqlite --fmd2-snapshot evidence/fmd2-snapshot --evidence evidence --output output
 ```
 
+For a faster Asura refresh, add `--previous evidence/asura-live.json`. The
+previous snapshot can also be the output path. Asura chapter lists can be
+reused for up to 12 hours when the catalog still reports the same chapter
+count, update timestamps, and recent chapter details. Omit `--previous` for
+a fresh chapter-list request for every title.
+
 The FMD2 snapshot contains read-only copies of `favorites.db`, `downloads.db`, and,
 optionally, a `streampc-files.json` array of relative archive paths. Supply
 `--historical-root` for every old FMD2 download root used by the archive inventory
