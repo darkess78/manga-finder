@@ -110,10 +110,11 @@ def normalized_key(module, value, chapter=False):
     return (path + ("?" + query if query else "")).casefold()
 
 
-def read_archive_paths(nas_db, snapshot, other_archive_root=None):
+def read_archive_paths(nas_db, snapshot, other_archive_root=None, number_corrections=None):
     paths = set()
     by_title = defaultdict(set)
     uncertain = set()
+    number_corrections = number_corrections or {}
     with read_db(nas_db) as nas:
         has_metadata = nas.execute(
             "SELECT 1 FROM sqlite_master WHERE name='archive_chapter_metadata'"
@@ -126,10 +127,13 @@ def read_archive_paths(nas_db, snapshot, other_archive_root=None):
         for path, folder, filename, size, modified in nas.execute(
             "SELECT path,folder,filename,size,modified_ns FROM archives WHERE size>0"
         ):
-            paths.add(path.casefold())
+            path_key = path.casefold()
+            corrected_number = number_corrections.get((path_key, size, modified))
+            if corrected_number is None:
+                paths.add(path_key)
             key = title_key(folder)
             if key:
-                number = archive_number(filename) or metadata.get((path, size, modified))
+                number = corrected_number or archive_number(filename) or metadata.get((path, size, modified))
                 by_title[key].add(number)
                 if len(Path(path).parts) > 2 and number is None:
                     uncertain.add(key)

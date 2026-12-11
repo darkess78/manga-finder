@@ -365,3 +365,39 @@ def test_comicinfo_resolves_an_ambiguous_archive_read_only(tmp_path):
     assert chapters["example"] == {"65.10"}
     assert archive_metadata.resolve_archive_chapters(index, root) == {}
     assert path.read_bytes() == before
+
+
+def test_verified_archive_number_correction_preserves_the_actual_new_chapter(tmp_path):
+    root = tmp_path / "archive"
+    title = root / "Example"
+    title.mkdir(parents=True)
+    path = title / "Chapter 102.cbz"
+    path.write_bytes(b"the archived side story")
+    index = tmp_path / "archive.sqlite"
+    inventory.catalog_archives(root, index)
+    info = path.stat()
+    relative = path.relative_to(root).as_posix()
+    proof = {"path": relative, "size": info.st_size, "modified_ns": info.st_mtime_ns,
+             "number": "101.1", "comparison": "Matched all story pages to the side story."}
+    corrections = planner.read_archive_number_corrections([{"archives": [proof]}])
+    existing, chapters, _ = archive_matching.read_archive_paths(index, tmp_path, number_corrections=corrections)
+    assert relative.casefold() not in existing
+    assert chapters["example"] == {"101.1"}
+    assert path.read_bytes() == b"the archived side story"
+
+    new_root = tmp_path / "new"
+    new_path = new_root / relative
+    new_path.parent.mkdir(parents=True)
+    new_path.write_bytes(b"the new chapter")
+    existing, chapters, _ = archive_matching.read_archive_paths(index, tmp_path, new_root, corrections)
+    assert relative.casefold() in existing
+    assert chapters["example"] == {"101.1", "102"}
+
+    conflicting = planner.read_archive_number_corrections([{"archives": [proof, dict(proof, number="101.2")]}])
+    assert conflicting == {}
+    path.write_bytes(b"replacement content at the original path")
+    new_index = tmp_path / "updated.sqlite"
+    inventory.catalog_archives(root, new_index, previous=index)
+    existing, chapters, _ = archive_matching.read_archive_paths(new_index, tmp_path, number_corrections=corrections)
+    assert relative.casefold() in existing
+    assert chapters["example"] == {"102"}

@@ -195,6 +195,19 @@ def add_verified_archived_routes(series, aliases, documents):
                 })
 
 
+def read_archive_number_corrections(documents):
+    candidates = defaultdict(set)
+    for document in documents:
+        for item in document.get("archives", ()):
+            path = PureWindowsPath(item["path"])
+            number = inventory.chapter_key(item["number"])
+            if (number is not None and item.get("comparison") and not (path.drive or path.root)
+                    and ".." not in path.parts and path.suffix.casefold() == ".cbz"):
+                version = (path.as_posix().casefold(), item["size"], item["modified_ns"])
+                candidates[version].add(number)
+    return {version: next(iter(numbers)) for version, numbers in candidates.items() if len(numbers) == 1}
+
+
 def resolve_chapter_equivalences(entry):
     by_duplicate = defaultdict(dict)
     for item in entry.chapter_equivalences:
@@ -334,8 +347,10 @@ def canonical_label(label):
 
 
 def construct_plan(series, catalog, archive_db, snapshot, historical_roots, other_archive_root,
-                   alternates=None, include_dormant=True):
-    paths, by_title, uncertain = inventory.read_archive_paths(archive_db, snapshot, other_archive_root)
+                   alternates=None, include_dormant=True, number_corrections=None):
+    paths, by_title, uncertain = inventory.read_archive_paths(
+        archive_db, snapshot, other_archive_root, number_corrections,
+    )
     aliases, pending, confirmed, corrections, recorded = inventory.existing_fmd(
         paths, snapshot, historical_roots, include_dormant,
     )
@@ -598,6 +613,7 @@ def plan_library(backup_db, archive_db, snapshot, evidence, output, historical_r
     alternates = {}
     plan, report, summary = construct_plan(
         series, catalog, archive_db, snapshot, historical_roots, other_archive_root, alternates, include_dormant,
+        number_corrections=read_archive_number_corrections(read_evidence(evidence, "verified-archive-number-corrections*.json")),
     )
     if not include_dormant:
         plan["recheck_dormant"] = True
