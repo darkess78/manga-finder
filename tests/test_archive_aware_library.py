@@ -57,13 +57,13 @@ def test_release_dormant_routes_preserves_other_chapters_and_ignores_protected_t
 def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candidates(monkeypatch):
     monkeypatch.setattr(
         archive_matching, "read_archive_paths",
-        lambda *args: (set(), {"example": {"4"}}, set()),
+        lambda *args: (set(), {"example": {"4", "6"}}, set()),
     )
     monkeypatch.setattr(
         archive_matching, "existing_fmd",
         lambda *args: (defaultdict(set), set(), set(), [], {}),
     )
-    item = planner.Series("Example", {"example"}, expected={"0", "1", "2", "3", "4", "5"})
+    item = planner.Series("Example", {"example"}, expected={"0", "1", "2", "3", "4", "5", "6"})
     asura = planner.Edition("Asura Scans", planner.ASURA, "comics/example", "https://asurascans.com/comics/example")
     dex = planner.Edition("MangaDex", planner.DEX, "/title/123", "https://mangadex.org/title/123")
     here = planner.Edition("MangaHere", "here", "/manga/example", "https://example.test/manga/example")
@@ -73,6 +73,7 @@ def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candida
     item.statuses[asura.url] = {"site": asura.site, "label": "Completed"}
     item.statuses[dex.url] = {"site": dex.site, "label": "Ongoing"}
     item.direct_links["3"].add("https://example.test/manga/chapter-3")
+    item.direct_links["6"].add("https://example.test/manga/chapter-6")
     lead = {"site": "MangaFire", "url": "https://example.test/catalog/example", "author_match": True}
     alternates = {}
     plan, report, summary = planner.construct_plan(
@@ -83,8 +84,11 @@ def test_paused_plan_uses_preferred_source_per_chapter_and_holds_archive_candida
         ["chapter/0", "chapter/1"], ["chapter/2"], ["chapter/5"],
     ]
     assert summary["chapters"]["possible_archive_match"] == 1
+    assert summary["chapters"]["archive_candidate_without_live_source"] == 1
     assert report[0]["source_labels_conflict"]
     assert report[0]["chapters_without_live_coverage"] == ["3"]
+    assert report[0]["archive_candidate_chapters_without_live_coverage"] == ["6"]
+    assert set(report[0]["direct_external_links_for_gaps"]) == {"3"}
     assert report[0]["direct_external_links_for_gaps"]["3"] and report[0]["catalog_sites_to_check"] == [lead]
     assert [entry["site"] for entry in alternates["example/example -.- ch0001"]] == ["Asura Scans", "MangaDex"]
 

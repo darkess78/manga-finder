@@ -347,6 +347,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
             part for number, item in equivalents.items() if number in archive_chapters for part in item.canonical
         }
         unresolved = []
+        archive_candidates_without_source = []
         numbering_review = []
         cover = [
             {"site": edition.site, "url": edition.url,
@@ -366,9 +367,14 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 continue
             choices_for_number = ([canonical_editions[number]] if number in canonical_editions else
                                   [edition for edition in site_order if number in entry.sources[edition]])
+            has_archive_candidate = number in archive_chapters or number in possibly_archived_equivalents
             if not choices_for_number:
-                unresolved.append(number)
-                reasons["no_live_source"] += 1
+                if has_archive_candidate:
+                    archive_candidates_without_source.append(number)
+                    reasons["archive_candidate_without_live_source"] += 1
+                else:
+                    unresolved.append(number)
+                    reasons["no_live_source"] += 1
                 continue
             sampled_site = entry.image_samples.get(number, {}).get("higher_resolution_source")
             edition = next((row for row in choices_for_number if row.site == sampled_site),
@@ -387,8 +393,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 reasons["verified_archive"] += 1
             elif any(pending_lookup[e, number] in pending for e in choices_for_number):
                 reasons["already_in_fmd_queue"] += 1
-            elif (number in archive_chapters or number in possibly_archived_equivalents
-                  or None in archive_chapters or alias_keys & uncertain):
+            elif has_archive_candidate or None in archive_chapters or alias_keys & uncertain:
                 reasons["possible_archive_match"] += 1
             elif (not folder or filenames.get(folder.casefold(), identity) != identity):
                 reasons["needs_title_review"] += 1
@@ -429,6 +434,7 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 for edition, numbers in picks.items()
             ],
             "chapters_without_live_coverage": display_ranges(unresolved),
+            "archive_candidate_chapters_without_live_coverage": display_ranges(archive_candidates_without_source),
             "chapters_needing_numbering_review": display_ranges(numbering_review),
             "direct_external_links_for_gaps": {
                 number: sorted(entry.direct_links[number])
