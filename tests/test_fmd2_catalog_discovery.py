@@ -55,3 +55,29 @@ def test_xcomic_checks_exact_catalog_aliases_and_english_editions(tmp_path, monk
     cases = json.loads(output.read_bytes())
     assert [(row["link"], row["wanted_key"]) for row in cases] == [("/source/two12", "thefishimissed")]
     assert "The Fish, I Missed" in cases[0]["catalog_aliases"]
+
+
+def test_xcomic_finds_gap_titles_and_probes_breadth_and_latest(tmp_path, monkeypatch):
+    search = b'''<div><a class="link" href="/title/main">Hero Classroom</a></div>
+    <div><div><a class="link" href="/title/spinoff">Empress of Flame</a></div>
+    <div class="opacity-60"><span>Hero Classroom</span></div></div>'''
+    title = '''<h1>Hero Classroom</h1>
+    <div><span><span>🇬🇧</span><a href="/source/older">Hero Classroom</a></span>12 chapters Chapter 12</div>
+    <div><span><span>🇬🇧</span><a href="/source/widest">Hero Classroom</a></span>246 chapters Chapter 49.1</div>
+    <div><span><span>🇬🇧</span><a href="/source/latest">Hero Classroom</a></span>9 chapters Volume 20 Chapter 70</div>'''.encode()
+    requests = []
+
+    def get(client, url, params=None, *, html=False):
+        requests.append((url, params))
+        return search if params else title
+
+    monkeypatch.setattr(xcomic.CatalogClient, "get", get)
+    output = tmp_path / "cases.json"
+    xcomic.discover({"needs_followup": [{"title": "Another Series", "result": "source_held"}]},
+                    output, 1, 2, coverage=[{"title": "Hero Classroom", "counts": {"no_live_source": 250}}])
+
+    assert requests == [(xcomic.BASE + "/search", {"word": "Hero Classroom"}), (xcomic.BASE + "/title/main", None)]
+    cases = json.loads(output.read_bytes())
+    assert [(row["link"], row["reported_latest_chapter"]) for row in cases] == [
+        ("/source/widest", "49.1"), ("/source/latest", "70"),
+    ]

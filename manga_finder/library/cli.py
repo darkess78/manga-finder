@@ -54,6 +54,7 @@ def add_parser(subparsers):
     xcomic_search.add_argument("--limit", type=int, default=30, help="Maximum titles to search")
     xcomic_search.add_argument("--per-title", type=int, default=4, help="Maximum editions to probe per title")
     xcomic_search.add_argument("--exclude", type=Path, action="append", default=[])
+    xcomic_search.add_argument("--coverage", type=Path, help="Also search titles with gaps in source-coverage.json")
 
     select = actions.add_parser("select-probes", help="Choose additional exact-title FMD2 checks")
     select.add_argument("catalog_matches", type=Path)
@@ -156,7 +157,8 @@ def run(args):
         from . import xcomic
 
         previous = [case for path in args.exclude for case in read_json(path)]
-        xcomic.discover(read_json(args.progress), args.output, args.limit, args.per_title, previous)
+        coverage = read_json(args.coverage) if args.coverage else ()
+        xcomic.discover(read_json(args.progress), args.output, args.limit, args.per_title, previous, coverage)
     elif action == "select-probes":
         matches = read_json(args.catalog_matches)["matches"]
         coverage = read_json(args.coverage)

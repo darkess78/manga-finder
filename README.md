@@ -44,6 +44,9 @@ the new paused queue.
 `discover` provides title matches from FMD2's local or published catalogs.
 `discover-xcomic` reads `needs_followup` from a download audit and creates a
 probe list for English editions of the titles with the most held or failed chapters.
+Pass `--coverage source-coverage.json` to include titles with missing chapter sources.
+When catalog rows provide counts and chapter numbers, discovery prioritizes broad
+coverage and recent chapters for native verification.
 Pass that list to `prepare-probes` and retain the captured observations for `plan`.
 `select-probes`, `prepare-probes`, and `capture-probes` allow a separate FMD2
 profile to verify which chapters those adapters can list. `source-coverage.json`
