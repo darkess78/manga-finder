@@ -66,7 +66,8 @@ def manga_up_targets(coverage):
     return targets
 
 
-def read_manga_up_catalog(html, chapter_ids):
+def read_manga_up_catalog(html, chapter_ids, as_of=None):
+    as_of = as_of or datetime.now(timezone.utc).date()
     script = NEXT_PAGE.search(html)
     if not script:
         raise ValueError("Manga UP! did not return a public catalog page")
@@ -80,15 +81,16 @@ def read_manga_up_catalog(html, chapter_ids):
     for item in data["chapters"]:
         identifier = str(item["id"])
         published = item.get("published")
-        public_free = item.get("consumptionType") == 3 and not item.get("price") and bool(published)
+        released = published and datetime.strptime(published, "%b %d, %Y").date() <= as_of
+        public_free = item.get("consumptionType") == 3 and not item.get("price") and released
         if identifier in chapter_ids:
             chapters[identifier] = {
                 "label": item["mainName"], "published": published,
-                "catalog_access": "free" if public_free else ("member_or_locked" if published else "scheduled"),
+                "catalog_access": "free" if public_free else ("member_or_locked" if released else "scheduled"),
             }
-        if published and latest is None:
+        if released and latest is None:
             latest = {"label": item["mainName"], "published": published}
-        if published and item.get("isFinalChapter"):
+        if released and item.get("isFinalChapter"):
             finale = item["mainName"]
     return {
         "title": data["titleName"], "author": data.get("authorName"),

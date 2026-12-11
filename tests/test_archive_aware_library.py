@@ -1,6 +1,7 @@
 import json
 from collections import defaultdict
 from contextlib import contextmanager
+from datetime import date
 from pathlib import PureWindowsPath
 
 from manga_finder.library import archive_matching, inventory, planner, status
@@ -87,13 +88,14 @@ def test_publisher_catalog_keeps_access_and_publication_evidence():
     }]
     assert status.manga_up_targets(coverage)["142"]["chapters"] == {"51"}
     catalog = {"titleName": "Example", "tags": [{"name": "Completed"}], "chapters": [
-        {"id": 54, "mainName": "Chapter 66.1", "consumptionType": 1, "price": 80},
+        {"id": 54, "mainName": "Chapter 66.1", "published": "Dec 16, 2026", "consumptionType": 1, "price": 80},
         {"id": 53, "mainName": "Chapter 65.10", "published": "Sep 09, 2026", "price": 40, "isFinalChapter": True},
         {"id": 51, "mainName": "Chapter 1.1", "published": "Jul 01, 2022", "consumptionType": 3},
     ]}
     script = json.dumps({"props": {"pageProps": {"data": catalog}}})
     checked = status.read_manga_up_catalog(
-        f'<script id="__NEXT_DATA__" type="application/json">{script}</script>', {"51", "53", "54"},
+        f'<script id="__NEXT_DATA__" type="application/json">{script}</script>',
+        {"51", "53", "54"}, date(2026, 12, 11),
     )
     assert checked["completed"] and checked["final_chapter"] == "Chapter 65.10"
     assert checked["latest_published"]["label"] == "Chapter 65.10"
