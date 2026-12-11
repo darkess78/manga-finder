@@ -18,6 +18,7 @@ MODULES = {
     "Mangahere": "8e7bd7b38aa041aa9bc1bddeec33b6f4",
     "MangaFox": "0d3653a8d9b747a381374f32e0a1641e",
     "Webtoons.com": "18f636ec7fdf47fabe95d940ad0b548f",
+    "XComic": "54f7ea4222e84dec965f2171c555292a",
     "Zinmanga": "8f7396a288e947bba73556c9b0ec41d4",
 }
 GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)

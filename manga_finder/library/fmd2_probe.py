@@ -23,7 +23,8 @@ if type(GetInfo) == "function" then
     if file then
       file:write(coverage_text(MODULE.ID), "\t", coverage_text(link), "\t",
         coverage_text(info.Title), "\t", coverage_text(info.Authors), "\t",
-        coverage_text(info.Status), "\t", ok and coverage_text(result) or "error", "\n")
+        coverage_text(info.Status), "\t", ok and coverage_text(result) or "error", "\t",
+        coverage_text(info.AltTitles), "\n")
       for i = 0, info.ChapterLinks.Count - 1 do
         file:write(coverage_text(info.ChapterLinks[i]), "\t",
           coverage_text(info.ChapterNames[i]), "\n")
@@ -94,11 +95,15 @@ def export(root, output):
     rows = []
     for path in (root / "probe_results").glob("*.txt"):
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if not lines or len(lines[0].split("\t")) != 6:
+        if not lines:
             continue
-        module, link, title, author, status, result = lines[0].split("\t")
+        fields = lines[0].split("\t")
+        if len(fields) not in (6, 7):
+            continue
+        module, link, title, author, status, result, *alternate_titles = fields
         chapters = [line.split("\t", 1) for line in lines[1:] if "\t" in line]
         rows.append(dict(module=module, link=link, title=title, author=author,
+                         alternate_titles=alternate_titles[0] if alternate_titles else "",
                          site_status=status, result=result, chapters=chapters))
     output.write_text(json.dumps({"cases": cases, "results": rows}, ensure_ascii=False), encoding="utf-8")
     print(f"Captured {len(rows)} of {len(cases)} title/source observations.")

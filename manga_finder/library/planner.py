@@ -13,11 +13,12 @@ from . import archive_matching as inventory
 ASURA = inventory.MODULES["Asura Scans"]
 DEX = inventory.MANGADEX
 WEBTOON = inventory.MODULES["Webtoons.com"]
+XCOMIC = inventory.MODULES["XComic"]
 PREFERENCE = {
     "WEBTOON": 0, "Asura Scans": 1, "MangaDex": 2, "FlameComics": 3,
     "LHTranslation": 3, "GDScans": 3, "Weeb Central": 4, "MangaFire": 5,
     "MangaDotNet": 6, "MangaHere": 7, "FanFox": 8, "MangaKatana": 9,
-    "MangaK": 10, "MangaNato": 11, "MangaKakalot": 12, "MangaGo": 13, "MangaHub": 14,
+    "MangaK": 10, "MangaNato": 11, "MangaKakalot": 12, "MangaGo": 13, "MangaHub": 14, "XComic": 15,
 }
 EPISODE = re.compile(
     r"(?:^|[^a-z])(?:episode|ep|chapter|ch)[ ._#-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I
@@ -29,9 +30,9 @@ def observed_number(module, chapter_link, chapter_title):
         params = parse_qs(urlsplit(chapter_link or "").query)
         if params.get("episode_no"):
             return inventory.chapter_key(params["episode_no"][0])
-    matches = list(EPISODE.finditer(chapter_title or ""))
+    matches = {inventory.chapter_key(match[1]) for match in EPISODE.finditer(chapter_title or "")}
     if len(matches) == 1:
-        return inventory.chapter_key(matches[0][1])
+        return next(iter(matches))
     return inventory.chapter_key(chapter_title)
 
 
@@ -184,9 +185,18 @@ def add_observations(series, by_alias, probes):
         case = cases.get((module, inventory.normalized_key(module, result["link"])))
         if case is None or not result["title"] or result["result"] not in ("0", "true"):
             continue
+        title = result["title"]
+        if module == XCOMIC:
+            if not title.endswith(" [EN]"):
+                continue
+            title = title.removesuffix(" [EN]")
+        author = result["author"]
+        author = case.get("verified_author_aliases", {}).get(inventory.title_key(author), author)
         wanted = case["wanted_key"]
-        reported = exact_identity(result["title"], result["author"], series, by_alias)
-        if reported != wanted or wanted not in series:
+        names = [title, *re.split(r"[,;]", result.get("alternate_titles", ""))]
+        reported = {identity for name in names
+                    if (identity := exact_identity(name.strip(), author, series, by_alias)) is not None}
+        if reported != {wanted} or wanted not in series:
             continue
         entry = series[wanted]
         edition = Edition(case["site"], module, case["link"], case["url"])

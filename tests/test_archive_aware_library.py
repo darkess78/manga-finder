@@ -80,6 +80,24 @@ def test_numbered_parts_do_not_share_an_archive_or_live_source(monkeypatch):
     ]
 
 
+def test_probe_accepts_english_site_alias_and_repeated_chapter_number():
+    site = planner.XCOMIC
+    item = planner.Series("Example", {"example"}, authors={"Author"})
+    series = {"example": item}
+    aliases = {"example": {"example"}}
+    case = dict(module=site, link="/source/english", wanted_key="example",
+                site="XComic", url="https://xcomic.me/source/english")
+    result = dict(module=site, link=case["link"], author="Author", result="0",
+                  title="Published Title [EN]", alternate_titles="Example; Other Title",
+                  chapters=[["chapter-a", "Chapter 12: Episode 12"]])
+    planner.add_observations(series, aliases, {"cases": [case], "results": [result]})
+    assert list(item.sources.values()) == [{"12": "chapter-a"}]
+    assert planner.observed_number(site, "/chapter", "Chapter 13: Episode 12") is None
+    result.update(title="Published Title [FR]", chapters=[["chapter-b", "Chapter 13"]])
+    planner.add_observations(series, aliases, {"cases": [case], "results": [result]})
+    assert item.expected == {"12"}
+
+
 def test_publisher_catalog_keeps_access_and_publication_evidence():
     coverage = [{
         "title": "Example",
