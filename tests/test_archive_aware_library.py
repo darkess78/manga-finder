@@ -548,6 +548,38 @@ def test_verified_archive_number_correction_preserves_the_actual_new_chapter(tmp
     assert chapters["example"] == {"102"}
 
 
+def test_verified_notice_does_not_cover_the_main_chapter(tmp_path):
+    root = tmp_path / "archive"
+    relative = "Example/Example -.- Ch0085.cbz"
+    path = root / relative
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"an archived hiatus notice")
+    index = tmp_path / "archive.sqlite"
+    inventory.catalog_archives(root, index)
+    info = path.stat()
+    identity = {"path": relative, "size": info.st_size, "modified_ns": info.st_mtime_ns,
+                "comparison": "Every saved page is part of the hiatus notice."}
+    notice = dict(identity, exclude_from_chapter_coverage=True)
+    corrections = planner.read_archive_number_corrections([{"archives": [notice]}])
+    existing, chapters, _ = archive_matching.read_archive_paths(index, tmp_path, number_corrections=corrections)
+    assert relative.casefold() not in existing
+    assert "example" not in chapters
+    assert path.read_bytes() == b"an archived hiatus notice"
+
+    replacement_root = tmp_path / "new"
+    replacement = replacement_root / relative
+    replacement.parent.mkdir(parents=True)
+    replacement.write_bytes(b"the main chapter")
+    existing, chapters, _ = archive_matching.read_archive_paths(index, tmp_path, replacement_root, corrections)
+    assert relative.casefold() in existing
+    assert chapters["example"] == {"85"}
+
+    conflicting = planner.read_archive_number_corrections([{"archives": [notice, dict(identity, number="84.5")]}])
+    assert conflicting == {}
+    malformed = planner.read_archive_number_corrections([{"archives": [dict(notice, number="85")]}])
+    assert malformed == {}
+
+
 def test_observed_edition_under_review_stays_visible_without_being_queued(monkeypatch):
     monkeypatch.setattr(archive_matching, "read_archive_paths", lambda *args: (set(), {}, set()))
     monkeypatch.setattr(archive_matching, "existing_fmd",

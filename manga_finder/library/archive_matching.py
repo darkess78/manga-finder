@@ -128,7 +128,10 @@ def read_archive_paths(nas_db, snapshot, other_archive_root=None, number_correct
             "SELECT path,folder,filename,size,modified_ns FROM archives WHERE size>0"
         ):
             path_key = path.casefold()
-            corrected_number = number_corrections.get((path_key, size, modified))
+            version = (path_key, size, modified)
+            if version in number_corrections and number_corrections[version] is None:
+                continue
+            corrected_number = number_corrections.get(version)
             if corrected_number is None:
                 paths.add(path_key)
             key = title_key(folder)

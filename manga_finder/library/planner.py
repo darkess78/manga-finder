@@ -246,8 +246,11 @@ def read_archive_number_corrections(documents):
     for document in documents:
         for item in document.get("archives", ()):
             path = PureWindowsPath(item["path"])
-            number = inventory.chapter_key(item["number"])
-            if (number is not None and item.get("comparison") and not (path.drive or path.root)
+            number = inventory.chapter_key(item.get("number"))
+            exclude = item.get("exclude_from_chapter_coverage") is True
+            if (number is None and not exclude) or (exclude and "number" in item):
+                continue
+            if (item.get("comparison") and not (path.drive or path.root)
                     and ".." not in path.parts and path.suffix.casefold() == ".cbz"):
                 version = (path.as_posix().casefold(), item["size"], item["modified_ns"])
                 candidates[version].add(number)
