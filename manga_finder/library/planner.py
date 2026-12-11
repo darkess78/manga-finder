@@ -14,6 +14,7 @@ ASURA = inventory.MODULES["Asura Scans"]
 DEX = inventory.MANGADEX
 WEBTOON = inventory.MODULES["Webtoons.com"]
 XCOMIC = inventory.MODULES["XComic"]
+FMD2_STATUS = {"0": "completed", "1": "ongoing", "2": "hiatus", "3": "cancelled"}
 PREFERENCE = {
     "WEBTOON": 0, "Asura Scans": 1, "MangaDex": 2, "FlameComics": 3,
     "LHTranslation": 3, "GDScans": 3, "Weeb Central": 4, "MangaFire": 5,
@@ -202,7 +203,8 @@ def add_observations(series, by_alias, probes):
             continue
         entry = series[wanted]
         edition = Edition(case["site"], module, case["link"], case["url"])
-        entry.statuses[edition.url] = {"site": edition.site, "label": result.get("site_status")}
+        native_status = result.get("site_status")
+        entry.statuses[edition.url] = {"site": edition.site, "label": FMD2_STATUS.get(str(native_status), native_status)}
         for chapter, title in result["chapters"]:
             number = observed_number(module, chapter, title)
             if number is not None:
@@ -331,7 +333,8 @@ def construct_plan(series, catalog, archive_db, snapshot, historical_roots, othe
                 for number in unresolved if number in entry.direct_links
             },
             "same_chapter_image_samples": list(entry.image_samples.values()),
-            "catalog_sites_to_check": candidates, "source_labels": list(entry.statuses.values()),
+            "catalog_sites_to_check": candidates,
+            "source_labels": [{"url": url, **evidence} for url, evidence in entry.statuses.items()],
             "source_labels_conflict": len(public_labels) > 1,
             "observed_number_above_declared_final_chapter": bool(highest and any(
                 (number := inventory.chapter_key(evidence.get("declared_final_chapter"))) is not None
