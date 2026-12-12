@@ -24,6 +24,11 @@ MODULES = {
 GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 CHAPTER = re.compile(r"(?:^|[^a-z])ch(?:apter)?[ ._-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I)
 CHAPTER_NUMBER = re.compile(r"([0-9]{1,20})(?:[.,]([0-9]{1,20}))?")
+ARCHIVE_VOLUME_PREFIX = re.compile(r"(?:^|_)vol\.\d+(?:[.,]\d+)?\s*$", re.I)
+NUMBERED_ARCHIVE_CAPTION = re.compile(
+    r"^ - \d+(?:[.,]\d+)?(?:%\s|-[^\W\d_]|\s+(?!(?:and|to|through)\b)[^\W\d_])",
+    re.I,
+)
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -76,11 +81,17 @@ def number_key(number):
 def archive_number(filename):
     stem = Path(filename).stem.rsplit(" -.- ", 1)[-1]
     values = list(CHAPTER.finditer(stem))
-    if len(values) == 1:
-        tail = stem[values[0].end():]
-        if not re.match(r"^[.\d]|^\s*(?:-|–|to)\s*\d", tail):
-            return chapter_key(values[0][1])
-    return None
+    if len(values) != 1:
+        return None
+    chapter = values[0]
+    tail = stem[chapter.end():]
+    if re.match(r"^[.\d]", tail):
+        return None
+    if re.match(r"^\s*(?:-|–|to)\s*\d", tail, re.I):
+        # A volume-prefixed chapter export can have a title such as "1-on-1 in the Ward".
+        if not (ARCHIVE_VOLUME_PREFIX.search(stem[:chapter.start()]) and NUMBERED_ARCHIVE_CAPTION.match(tail)):
+            return None
+    return chapter_key(chapter[1])
 
 
 def normalized_key(module, value, chapter=False):

@@ -144,6 +144,26 @@ def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges(
     ) == "series/series -.- ch0001.cbz"
 
 
+def test_volume_archive_captions_can_begin_with_a_number():
+    files = {
+        "Kirei Cake_Vol.7 Ch.91 - 1-on-1 in the Ward.cbz": "91",
+        "Kirei Cake_Vol.12 Ch.148 - 2% Means 1_50, You Know_.cbz": "148",
+        "Kirei Cake_Vol.24 Ch.300 - 300 Zzz's Should Be Easily Surpassed.cbz": "300",
+    }
+    assert {file: archive_matching.archive_number(file) for file in files} == files
+
+    for file in (
+        "Group_Vol.7 Ch.91-92.cbz",
+        "Group_Vol.7 Ch.91 - 92.cbz",
+        "Group_Vol.7 Ch.91 - 92 - Combined.cbz",
+        "Group_Vol.7 Ch.91 - 92 and 93.cbz",
+        "Group_Vol.7 Ch.91 - 92 [Complete].cbz",
+        "Group_Vol.7 Ch.91 to 92.cbz",
+        "Chapter 91 - 92 and 93.cbz",
+    ):
+        assert archive_matching.archive_number(file) is None
+
+
 def test_saved_reader_urls_surface_verbatim_without_entering_the_queue(tmp_path, monkeypatch):
     reader = "https://reader.example/manga/example/chapter-66.4"
     index = tmp_path / "backup.sqlite"
