@@ -14,6 +14,7 @@ from . import archive_matching as inventory
 ASURA = inventory.MODULES["Asura Scans"]
 DEX = inventory.MANGADEX
 WEBTOON = inventory.MODULES["Webtoons.com"]
+WEEB_CENTRAL = "abbde9b6468f45939e5603416d73ac47"
 XCOMIC = inventory.MODULES["XComic"]
 FMD2_STATUS = {"0": "completed", "1": "ongoing", "2": "hiatus", "3": "cancelled"}
 PREFERENCE = {
@@ -29,6 +30,7 @@ SEASON_CHAPTER = re.compile(
     r"^\s*\(?\s*(?:season\s*|s)(\d+)[\s.):_-]+"
     r"(?:episode|ep|chapter|ch)[ ._#:-]*(\d+(?:[.,]\d+)?)(?![a-z0-9]|[.,]\d)", re.I
 )
+WEEB_CHAPTER_ALIAS = re.compile(r"^(?:#|Hunt)\s+(\d+(?:\.\d+)?)(?:\s+Last Read\s+\S+)?$", re.I)
 
 
 def season_chapter(label):
@@ -44,6 +46,8 @@ def observed_number(module, chapter_link, chapter_title):
     if season_chapter(chapter_title):
         # A season can restart at chapter 1. The verified route mapping takes precedence.
         return None
+    if module == WEEB_CENTRAL and (alias := WEEB_CHAPTER_ALIAS.fullmatch(chapter_title or "")):
+        return inventory.chapter_key(alias[1])
     matches = {inventory.chapter_key(match[1]) for match in EPISODE.finditer(chapter_title or "")}
     if len(matches) == 1:
         return next(iter(matches))

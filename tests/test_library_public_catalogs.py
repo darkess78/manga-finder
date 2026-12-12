@@ -1,3 +1,6 @@
+import io
+
+from manga_finder.library import catalogs
 from manga_finder.library.public_catalogs import probe_catalog
 
 
@@ -6,8 +9,11 @@ class StubClient:
         self.responses = responses
         self.requests = []
 
-    def get(self, url, *, html=False):
+    def get(self, url, params=None, *, html=False):
         self.requests.append((url, html))
+        if params is not None:
+            assert params["translatedLanguage[]"] == ["en"]
+            return self.responses[url, params["offset"]]
         return self.responses[url]
 
 
@@ -66,6 +72,59 @@ def test_weeb_central_reports_season_local_numbers_for_review():
         {"route": "https://weebcentral.com/chapters/SEASON1", "label": "S1 - Chapter 1",
          "season": 1, "chapter": "1"},
     ]
+
+
+def test_weeb_central_reports_hash_and_hunt_chapter_numbers():
+    url = "https://weebcentral.com/series/ABC123/Example-Series"
+    fragment = "https://weebcentral.com/series/ABC123/full-chapter-list"
+    client = StubClient({
+        fragment: """
+            <a href="/chapters/FIRST"># 145 Last Read 2024-09-07T17:04:15.717343Z</a>
+            <a href="/chapters/SECOND">Hunt 109</a>
+            <a href="/chapters/THIRD">Unknown phrase 999</a>
+        """,
+    })
+    result = probe_catalog(client, candidate("Weeb Central", url))
+    assert result["chapter_link_count"] == 3
+    assert [row["number"] for row in result["latest_displayed_chapters"]] == ["145", "109"]
+
+
+def test_mangadex_reads_the_exact_paginated_english_feed():
+    manga_id = "c7edcab0-9029-4e59-88bd-26f66543fe75"
+    chapter_id = "1a44d64e-510c-4fa7-bea6-45f7ded34673"
+    url = f"https://mangadex.org/title/{manga_id}/example-series"
+    endpoint = f"https://api.mangadex.org/manga/{manga_id}/feed"
+
+    def release(chapter, pages, external=None, language="en"):
+        return {"id": chapter_id, "relationships": [], "attributes": {
+            "chapter": chapter, "title": "", "pages": pages,
+            "translatedLanguage": language, "externalUrl": external,
+        }}
+
+    client = StubClient({
+        (endpoint, 0): {"data": [release("12", 0), release("14", 8, "https://publisher.example")], "total": 4},
+        (endpoint, 2): {"data": [release("17", 20, language="jp"), release("13.5", 23)], "total": 4},
+    })
+    result = probe_catalog(client, candidate("MangaDex", url))
+    assert client.requests == [(endpoint, False), (endpoint, False)]
+    assert result["chapter_link_count"] == 1
+    assert result["latest_displayed_chapters"] == [
+        {"number": "13.5", "route": f"https://mangadex.org/chapter/{chapter_id}", "label": "Chapter 13.5"},
+    ]
+
+
+def test_mangadex_reports_an_access_challenge(monkeypatch):
+    def fetch(*args, **kwargs):
+        response = io.BytesIO(b"<!doctype html><title>Access challenge</title>")
+        response.geturl = lambda: "https://mangadex.org/edge/challenge?src=example"
+        return response
+
+    monkeypatch.setattr(catalogs, "urlopen", fetch)
+    result = probe_catalog(
+        catalogs.CatalogClient(0),
+        candidate("MangaDex", "https://mangadex.org/title/c7edcab0-9029-4e59-88bd-26f66543fe75"),
+    )
+    assert result["outcome"] == "access_challenge"
 
 
 def test_mangak_uses_catalog_id_and_chapter_labels_from_the_public_api():

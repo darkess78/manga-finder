@@ -5,12 +5,13 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
-from .archive_matching import chapter_order
-from .catalogs import CatalogClient, save
-from .planner import observed_number, season_chapter
+from .archive_matching import GUID, chapter_key, chapter_order
+from .catalogs import MANGADEX_API, CatalogAccessChallenge, CatalogClient, mangadex_feed, save
+from .planner import WEEB_CENTRAL, observed_number, season_chapter
 
 
 HOSTS = {
+    "MangaDex": frozenset({"mangadex.org", "www.mangadex.org"}),
     "MangaHere": frozenset({"www.mangahere.cc", "mangahere.cc"}),
     "MangaK": frozenset({"mangak.io"}),
     "Weeb Central": frozenset({"weebcentral.com"}),
@@ -30,6 +31,19 @@ def exact_links(root, links, reader_path):
 
 def chapter_catalog(client, site, url):
     address = urlsplit(url)
+    if site == "MangaDex":
+        parts = address.path.strip("/").split("/")
+        if len(parts) not in (2, 3) or parts[0] not in {"title", "manga"} or not GUID.fullmatch(parts[1]):
+            raise ValueError("Expected a MangaDex series URL")
+        identity = parts[1]
+        catalog = f"{MANGADEX_API}/manga/{identity}/feed"
+        chapters = {}
+        for row in mangadex_feed(client, identity):
+            if row["language"] == "en" and row["pages"] > 0 and not row["external_url"] and GUID.fullmatch(row["id"]):
+                number = chapter_key(row["number"])
+                label = f"Chapter {number}" if number else "Unnumbered release"
+                chapters[f"https://mangadex.org/chapter/{row['id']}"] = label
+        return catalog, chapters
     if site == "Weeb Central":
         series = re.fullmatch(r"(/series/[A-Za-z0-9]+)(?:/[^/]+)?/?", address.path)
         if not series:
@@ -45,7 +59,9 @@ def chapter_catalog(client, site, url):
     page = BeautifulSoup(client.get(catalog, html=True), "html.parser")
     if site == "MangaK":
         data = page.find("script", id="__NEXT_DATA__")
-        manga = json.loads(data.get_text() if data else "{}")["props"]["pageProps"]["initialManga"]
+        if data is None or data.string is None:
+            raise ValueError("Missing MangaK series data")
+        manga = json.loads(data.string)["props"]["pageProps"]["initialManga"]
         identity = str(manga["id"])
         if not re.fullmatch(r"[A-Za-z0-9-]+", identity):
             raise ValueError("Invalid MangaK series ID")
@@ -68,14 +84,17 @@ def probe_catalog(client, case):
         return {**result, "outcome": "invalid_source_url"}
     try:
         source_url, links = chapter_catalog(client, site, result["url"])
+    except CatalogAccessChallenge as error:
+        return {**result, "outcome": "access_challenge", "error": str(error)}
     except HTTPError as error:
         return {**result, "outcome": "http_error", "http_status": error.code}
     except (URLError, OSError) as error:
         return {**result, "outcome": "connection_error", "error": str(error)}
     except (KeyError, TypeError, ValueError) as error:
         return {**result, "outcome": "unexpected_catalog", "error": str(error)}
+    module = WEEB_CENTRAL if site == "Weeb Central" else ""
     numbered = [(chapter_order(number), number, route, label) for route, label in links.items()
-                if (number := observed_number("", route, label))]
+                if (number := observed_number(module, route, label))]
     latest = [{"number": number, "route": route, "label": label}
               for _, number, route, label in sorted(numbered, reverse=True)[:8]]
     numbering_needs_review = [

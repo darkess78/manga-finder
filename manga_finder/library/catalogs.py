@@ -3,7 +3,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -11,6 +11,10 @@ ASURA_API = "https://api.asurascans.com/api/series"
 MANGADEX_API = "https://api.mangadex.org"
 HEADERS = {"User-Agent": "Personal manga library coverage check", "Accept": "application/json"}
 ASURA_CHAPTER_CACHE_MAX_AGE = timedelta(hours=12)
+
+
+class CatalogAccessChallenge(ValueError):
+    pass
 
 
 class CatalogClient:
@@ -28,6 +32,8 @@ class CatalogClient:
             self.last_call = time.monotonic()
             try:
                 with urlopen(Request(url, headers=headers), timeout=18) as response:
+                    if urlsplit(response.geturl()).path.rstrip("/") == "/edge/challenge":
+                        raise CatalogAccessChallenge("The provider returned an access challenge")
                     return response.read() if html else json.load(response)
             except HTTPError as error:
                 if error.code not in {429, 500, 502, 503, 504} or attempt == 2:
@@ -129,6 +135,30 @@ def fetch_asura(out, previous=None):
           f"Requests that failed: {len(errors)}.", flush=True)
 
 
+def mangadex_feed(client, series_id):
+    chapters = []
+    offset = 0
+    while True:
+        result = client.get(
+            f"{MANGADEX_API}/manga/{series_id}/feed",
+            {"translatedLanguage[]": ["en"], "limit": 500, "offset": offset,
+             "order[chapter]": "asc", "includes[]": ["scanlation_group"],
+             "includeFutureUpdates": "0"},
+        )
+        for row in result["data"]:
+            data = row["attributes"]
+            chapters.append({
+                "id": row["id"], "number": data["chapter"], "title": data["title"],
+                "pages": data["pages"], "external_url": data["externalUrl"],
+                "language": data["translatedLanguage"],
+                "groups": [r.get("attributes", {}).get("name") for r in row["relationships"]
+                           if r["type"] == "scanlation_group"],
+            })
+        offset += len(result["data"])
+        if offset >= result["total"] or not result["data"]:
+            return chapters
+
+
 def fetch_mangadex(out, ids):
     client = CatalogClient(0.48)
     rows, errors = {}, []
@@ -140,28 +170,7 @@ def fetch_mangadex(out, ids):
         if series_id in rows:
             continue
         try:
-            chapters = []
-            offset = 0
-            while True:
-                result = client.get(
-                    f"{MANGADEX_API}/manga/{series_id}/feed",
-                    {"translatedLanguage[]": ["en"], "limit": 500, "offset": offset,
-                     "order[chapter]": "asc", "includes[]": ["scanlation_group"],
-                     "includeFutureUpdates": "0"},
-                )
-                for row in result["data"]:
-                    data = row["attributes"]
-                    chapters.append({
-                        "id": row["id"], "number": data["chapter"], "title": data["title"],
-                        "pages": data["pages"], "external_url": data["externalUrl"],
-                        "language": data["translatedLanguage"],
-                        "groups": [r.get("attributes", {}).get("name") for r in row["relationships"]
-                                   if r["type"] == "scanlation_group"],
-                    })
-                offset += len(result["data"])
-                if offset >= result["total"] or not result["data"]:
-                    break
-            rows[series_id] = chapters
+            rows[series_id] = mangadex_feed(client, series_id)
         except (OSError, ValueError, KeyError) as error:
             errors.append({"id": series_id, "reason": type(error).__name__,
                            "code": getattr(error, "code", None)})
