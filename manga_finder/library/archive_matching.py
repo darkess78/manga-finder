@@ -11,6 +11,7 @@ from ..matching import exact_title_key as title_key
 
 
 MANGADEX = "d07c9c2425764da8ba056505f57cf40c"
+TAPAS = "9f2d722f3e90432ba913d5bdddc048b4"
 MODULES = {
     "MangaDex": MANGADEX,
     "MangaK": "85451defbfe64c5a942990c72ed86fed",
@@ -104,6 +105,10 @@ def normalized_key(module, value, chapter=False):
         return ""
     if module in (MODULES["Mangahere"], MODULES["MangaFox"]) and chapter:
         path = re.sub(r"1\.html$", "", path).rstrip("/")
+    if module == TAPAS and chapter:
+        episode = re.fullmatch(r"(?:episode/)?([0-9]+)", path)
+        if episode:
+            return "episode/" + episode[1]
     query = url.query
     if module == MODULES["Webtoons.com"]:
         params = parse_qs(query)

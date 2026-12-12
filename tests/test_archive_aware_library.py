@@ -132,6 +132,18 @@ def test_source_hold_prefers_reachable_readers_and_preserves_completed_archives(
     assert [entry["site"] for entry in alternates["example/example -.- ch0001"]] == ["MangaDex", "MangaHere"]
 
 
+def test_tapas_short_and_full_episode_routes_identify_the_same_release():
+    tapas = "9f2d722f3e90432ba913d5bdddc048b4"
+    route = archive_matching.normalized_key
+
+    assert route(tapas, "/3218662", chapter=True) == route(
+        tapas, "https://tapas.io/episode/3218662", chapter=True,
+    )
+    assert route(tapas, "/episode/3218662", chapter=True) != route(tapas, "/3246577", chapter=True)
+    assert route(tapas, "https://tapas.io/series/im-quitting-the-heros-party") == "series/im-quitting-the-heros-party"
+    assert route("another-module", "/3218662", chapter=True) == "3218662"
+
+
 def test_archive_filenames_preserve_decimal_chapters_and_reject_combined_ranges():
     assert archive_matching.archive_number("Group_Ch.13.2.cbz") == "13.2"
     assert archive_matching.archive_number("chapmanganato.to_Chapter 100_ Luckily You're Safe.cbz") == "100"
