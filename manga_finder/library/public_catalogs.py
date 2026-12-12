@@ -14,7 +14,9 @@ HOSTS = {
     "MangaDex": frozenset({"mangadex.org", "www.mangadex.org"}),
     "MangaHere": frozenset({"www.mangahere.cc", "mangahere.cc"}),
     "MangaK": frozenset({"mangak.io"}),
+    "MangaPill": frozenset({"mangapill.com"}),
     "Weeb Central": frozenset({"weebcentral.com"}),
+    "ZazaManga": frozenset({"www.zazamanga.com", "zazamanga.com"}),
 }
 
 
@@ -31,6 +33,9 @@ def exact_links(root, links, reader_path):
 
 def chapter_catalog(client, site, url):
     address = urlsplit(url)
+    if site == "ZazaManga" and address.hostname == "zazamanga.com":
+        address = address._replace(netloc="www.zazamanga.com")
+        url = address.geturl()
     if site == "MangaDex":
         parts = address.path.strip("/").split("/")
         if len(parts) not in (2, 3) or parts[0] not in {"title", "manga"} or not GUID.fullmatch(parts[1]):
@@ -44,18 +49,27 @@ def chapter_catalog(client, site, url):
                 label = f"Chapter {number}" if number else "Unnumbered release"
                 chapters[f"https://mangadex.org/chapter/{row['id']}"] = label
         return catalog, chapters
+    catalog = url
+    selector = "a[href]"
     if site == "Weeb Central":
         series = re.fullmatch(r"(/series/[A-Za-z0-9]+)(?:/[^/]+)?/?", address.path)
         if not series:
             raise ValueError("Expected a Weeb Central series URL")
         catalog = urljoin(url, series[1] + "/full-chapter-list")
         reader = re.compile(r"/chapters/[A-Za-z0-9]+")
-    else:
-        catalog = url
+    elif site == "MangaPill":
+        series = re.fullmatch(r"/manga/([0-9]+)/[\w-]+/?", address.path)
+        if not series:
+            raise ValueError("Expected a MangaPill series URL")
+        reader = re.compile(rf"/chapters/{series[1]}-[0-9]+/[\w.-]+/?")
+        selector = "#chapters a[href]"
+    elif site in {"MangaHere", "ZazaManga"}:
         series_path = address.path.rstrip("/") + "/"
-        if site == "MangaHere" and not re.fullmatch(r"/manga/[\w-]+/", series_path):
-            raise ValueError("Expected a MangaHere series URL")
-        reader = re.compile(re.escape(series_path) + r"(?:v(?:\d+|TBD)/)?c\d+(?:\.\d+)?/.*", re.I)
+        if not re.fullmatch(r"/manga/[\w-]+/", series_path):
+            raise ValueError(f"Expected a {site} series URL")
+        suffix = (r"chapter-\d+(?:\.\d+)?/?" if site == "ZazaManga"
+                  else r"(?:v(?:\d+|TBD)/)?c\d+(?:\.\d+)?/.*")
+        reader = re.compile(re.escape(series_path) + suffix, re.I)
     page = BeautifulSoup(client.get(catalog, html=True), "html.parser")
     if site == "MangaK":
         data = page.find("script", id="__NEXT_DATA__")
@@ -70,7 +84,7 @@ def chapter_catalog(client, site, url):
         reader = re.compile(rf"/titles/{re.escape(identity)}-[^/]+/[^/]+/?")
         links = ((row["url"], row.get("name") or "") for row in listing if isinstance(row.get("url"), str))
     else:
-        links = ((tag["href"], tag.get_text(" ", strip=True)) for tag in page.select("a[href]"))
+        links = ((tag["href"], tag.get_text(" ", strip=True)) for tag in page.select(selector))
     return catalog, exact_links(url, links, reader)
 
 

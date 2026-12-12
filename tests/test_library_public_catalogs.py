@@ -37,6 +37,40 @@ def test_mangahere_ignores_recommendations_and_orders_rendered_chapter_numbers()
     assert [row["number"] for row in result["latest_displayed_chapters"]] == ["101.10", "101.5", "98"]
 
 
+def test_mangapill_uses_the_chapter_list_and_the_exact_series_id():
+    url = "https://mangapill.com/manga/8278/example"
+    client = StubClient({
+        url: """
+            <a href="/chapters/8278-10112000/example-chapter-112">Chapter 112</a>
+            <div id="chapters">
+                <a href="/chapters/8278-10109000/example-chapter-109">Chapter 109</a>
+                <a href="/chapters/8278-10000500/example-chapter-0-5">Chapter 0.5</a>
+                <a href="/chapters/82780-10200000/other-chapter-200">Chapter 200</a>
+            </div>
+        """,
+    })
+    result = probe_catalog(client, candidate("MangaPill", url))
+    assert result["chapter_link_count"] == 2
+    assert [row["number"] for row in result["latest_displayed_chapters"]] == ["109", "0.5"]
+
+
+def test_zazamanga_uses_the_exact_series_slug_on_the_canonical_domain():
+    url = "https://zazamanga.com/manga/example"
+    canonical = "https://www.zazamanga.com/manga/example"
+    client = StubClient({
+        canonical: """
+            <a href="/manga/example/chapter-414">Chapter 414</a>
+            <a href="/manga/example/chapter-413.5">Chapter 413.5</a>
+            <a href="/manga/example-sequel/chapter-415">Chapter 415</a>
+            <a href="https://elsewhere.example/manga/example/chapter-416">Chapter 416</a>
+        """,
+    })
+    result = probe_catalog(client, candidate("ZazaManga", url))
+    assert client.requests == [(canonical, True)]
+    assert result["chapter_link_count"] == 2
+    assert [row["number"] for row in result["latest_displayed_chapters"]] == ["414", "413.5"]
+
+
 def test_weeb_central_uses_the_series_chapter_fragment():
     url = "https://weebcentral.com/series/ABC123/Example-Series"
     fragment = "https://weebcentral.com/series/ABC123/full-chapter-list"
