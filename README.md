@@ -59,7 +59,7 @@ Pass `--coverage source-coverage.json` to include titles with missing chapter so
 When catalog rows provide counts and chapter numbers, discovery prioritizes broad
 coverage and recent chapters for native verification.
 Pass that list to `prepare-probes` and retain the captured observations for `plan`.
-`manga-finder library check-public-catalogs cases.json public-catalogs.json` reads exact MangaHere, MangaK, and Weeb Central chapter routes from the selected cases. The output records the displayed chapter numbers and reader URLs for media verification.
+`manga-finder library check-public-catalogs cases.json public-catalogs.json` reads chapter routes from MangaDex, MangaHere, MangaK, MangaPill, Weeb Central, and ZazaManga. The output records the displayed chapter numbers and reader URLs for media verification.
 
 `manga-finder library audit-archive-pages cases.json D:/Manga archive-audit.json`
 checks a CBZ against known source images. Each case provides an `archive` path
@@ -77,7 +77,26 @@ using an independent title reference.
 Verified chapter numbers can map WEBTOON reader IDs to printed story numbers,
 keeping separately listed afterwords in the right order.
 The optional `quality` command compares public image samples and requires the
-`quality` extra.
+`quality` extra. To check URLs from a chapter catalog, pass a JSON array with a
+`readers` object for each chapter. The keys can be `MangaK`, `MangaPill`,
+`Weeb Central`, or `ZazaManga`.
+
+```json
+[
+  {
+    "title": "Ichi the Witch",
+    "number": 109,
+    "readers": {
+      "MangaPill": "https://mangapill.com/chapters/8278-10109000/madan-no-ichi-chapter-109"
+    }
+  }
+]
+```
+
+Run `manga-finder library quality reader-cases.json reader-quality.json` to
+record the reader's page count and the sampled pages' dimensions and SHA-256
+hashes. A two-source comparison reports a higher-resolution choice when the
+sampled artwork matches and the width difference is at least 15 percent.
 
 `library queue` verifies an update on database copies by default. To apply it,
 close FMD2, point `--userdata` at its data directory, and pass `--apply`.
